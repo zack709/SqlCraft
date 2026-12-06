@@ -2,7 +2,7 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-Cross-platform database workbench built with **Tauri 2.0** (Rust + React + TypeScript + Monaco Editor), supporting **MySQL**, **MariaDB**, and **PostgreSQL**.
+Cross-platform database workbench built with **Tauri 2.0** (Rust + React + TypeScript + Monaco Editor), supporting **MySQL**, **MariaDB**, **PostgreSQL**, **MS SQL Server**, and **SQLite**.
 
 ## Screenshots
 
@@ -15,7 +15,7 @@ Cross-platform database workbench built with **Tauri 2.0** (Rust + React + TypeS
 ## Features
 
 - **Unified Multi-Database Rust Engine (`src-tauri/src/`)**:
-  - Async `sqlx` connection pools (`MySqlDriver` for MySQL/MariaDB, multi-database `PgPool` cache in `PostgresDriver`) with `rustls` SSL/TLS (`disable`, `prefer`, `require`, `verify_ca`, `verify_full`) and `CancellationToken` query cancellation.
+  - Async connection drivers for 5 engines: `MySqlDriver` (MySQL / MariaDB via `sqlx`), `PostgresDriver` (PostgreSQL multi-database `PgPool` cache via `sqlx`), `MssqlDriver` (MS SQL Server via `tiberius` TDS 7.3 + `rustls`), and `SqliteDriver` (SQLite local `.db`/`.sqlite` files and `:memory:` via `sqlx`), with `rustls` SSL/TLS (`disable`, `prefer`, `require`, `verify_ca`, `verify_full`) and `CancellationToken` query cancellation.
   - Local SQLite persistence (`ProfileStore`) with `AES-256-GCM` (`CredentialCipher`) encrypted password/SSH passphrase storage and `SavedQuery` CRUD.
   - Cross-platform SSH port-forwarding tunnel manager (`SshTunnelManager`) and Navicat-compatible binary packet framing (`HttpTunnelPacketCodec`).
 - **Classic Workbench Shell (`src/`)**:
@@ -23,7 +23,7 @@ Cross-platform database workbench built with **Tauri 2.0** (Rust + React + TypeS
   - 6-tab connection dialog (`General`, `Advanced`, `Databases`, `SSL`, `SSH`, `HTTP`) with instant connection testing and environment color tags.
 - **Virtualized Data Viewer & Visual Table Designer**:
   - `@tanstack/react-virtual` data grid (`DataViewerGrid`) with visual `Filter Builder`, multi-column sorting, inline CRUD Change Set (`INSERT`/`UPDATE`/`DELETE` preview), and single-transaction `Apply Changes` / `Discard`.
-  - 6-tab `TableDesigner` (`Fields`, `Indexes`, `Foreign Keys`, `Triggers`, `Options`, `SQL Preview`) supporting `CREATE TABLE` and `ALTER TABLE`.
+  - 6-tab `TableDesigner` (`Fields`, `Indexes`, `Foreign Keys`, `Triggers`, `Options`, `SQL Preview`) supporting `CREATE TABLE` and `ALTER TABLE`, plus dedicated `ViewDesigner` (`Save`, `Preview`, `Beautify SQL`), 3-step `FunctionWizardModal` & `RoutineDesigner` (`Save`, `Execute`, `Stop`, `Find`, `Word Wrap`), and inline renaming (`F2` on Windows/Linux, `Enter` on macOS).
 - **Offline Monaco SQL Editor & Export Wizard**:
   - Locally bundled `monaco-editor` Web Worker with dialect switching (`mysql` / `pgsql`), Schema-aware autocomplete (`table.` columns, tables, views, routines, SQL keywords), `Ctrl+Enter` run selection/current statement, `Ctrl+Shift+F` SQL formatting, multi-result `Result 1..N` tabs, execution `Message`, and `EXPLAIN` plan warnings.
   - Export table grid or query results to **CSV**, **JSON**, or **SQL `INSERT`** via `ExportModal`.
