@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Supported database engines in Phase 2 (extensible for SQLite, Redis, etc.).
+/// Supported database engines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DbKind {
@@ -9,6 +9,10 @@ pub enum DbKind {
     MariaDb,
     #[serde(alias = "postgresql")]
     Postgres,
+    #[serde(alias = "sqlserver", alias = "sql_server")]
+    Mssql,
+    #[serde(alias = "sqlite3")]
+    Sqlite,
 }
 
 impl DbKind {
@@ -17,6 +21,8 @@ impl DbKind {
             DbKind::Mysql => "mysql",
             DbKind::MariaDb => "mariadb",
             DbKind::Postgres => "postgres",
+            DbKind::Mssql => "mssql",
+            DbKind::Sqlite => "sqlite",
         }
     }
 
@@ -25,6 +31,8 @@ impl DbKind {
             "mysql" => Ok(DbKind::Mysql),
             "mariadb" => Ok(DbKind::MariaDb),
             "postgres" | "postgresql" => Ok(DbKind::Postgres),
+            "mssql" | "sqlserver" | "sql_server" => Ok(DbKind::Mssql),
+            "sqlite" | "sqlite3" => Ok(DbKind::Sqlite),
             other => Err(format!("Unsupported database kind: {other}")),
         }
     }
@@ -33,6 +41,8 @@ impl DbKind {
         match self {
             DbKind::Mysql | DbKind::MariaDb => 3306,
             DbKind::Postgres => 5432,
+            DbKind::Mssql => 1433,
+            DbKind::Sqlite => 0,
         }
     }
 
@@ -41,8 +51,11 @@ impl DbKind {
             DbKind::Mysql | DbKind::MariaDb => {
                 format!("`{}`", ident.replace('`', "``"))
             }
-            DbKind::Postgres => {
+            DbKind::Postgres | DbKind::Sqlite => {
                 format!("\"{}\"", ident.replace('"', "\"\""))
+            }
+            DbKind::Mssql => {
+                format!("[{}]", ident.replace(']', "]]"))
             }
         }
     }
@@ -385,11 +398,17 @@ mod tests {
         assert_eq!(serde_json::to_string(&DbKind::Mysql).unwrap(), "\"mysql\"");
         assert_eq!(serde_json::to_string(&DbKind::MariaDb).unwrap(), "\"mariadb\"");
         assert_eq!(serde_json::to_string(&DbKind::Postgres).unwrap(), "\"postgres\"");
+        assert_eq!(serde_json::to_string(&DbKind::Mssql).unwrap(), "\"mssql\"");
+        assert_eq!(serde_json::to_string(&DbKind::Sqlite).unwrap(), "\"sqlite\"");
 
         assert_eq!(serde_json::from_str::<DbKind>("\"mysql\"").unwrap(), DbKind::Mysql);
         assert_eq!(serde_json::from_str::<DbKind>("\"mariadb\"").unwrap(), DbKind::MariaDb);
         assert_eq!(serde_json::from_str::<DbKind>("\"mariaDb\"").unwrap(), DbKind::MariaDb);
         assert_eq!(serde_json::from_str::<DbKind>("\"postgres\"").unwrap(), DbKind::Postgres);
         assert_eq!(serde_json::from_str::<DbKind>("\"postgresql\"").unwrap(), DbKind::Postgres);
+        assert_eq!(serde_json::from_str::<DbKind>("\"mssql\"").unwrap(), DbKind::Mssql);
+        assert_eq!(serde_json::from_str::<DbKind>("\"sqlserver\"").unwrap(), DbKind::Mssql);
+        assert_eq!(serde_json::from_str::<DbKind>("\"sqlite\"").unwrap(), DbKind::Sqlite);
+        assert_eq!(serde_json::from_str::<DbKind>("\"sqlite3\"").unwrap(), DbKind::Sqlite);
     }
 }

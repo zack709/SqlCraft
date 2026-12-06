@@ -66,6 +66,33 @@ const PG_TYPES = [
   "bytea",
 ];
 
+const MSSQL_TYPES = [
+  "bigint",
+  "int",
+  "smallint",
+  "tinyint",
+  "nvarchar",
+  "varchar",
+  "nchar",
+  "char",
+  "decimal",
+  "float",
+  "bit",
+  "uniqueidentifier",
+  "date",
+  "datetime2",
+  "datetimeoffset",
+  "varbinary",
+];
+
+const SQLITE_TYPES = [
+  "INTEGER",
+  "TEXT",
+  "REAL",
+  "NUMERIC",
+  "BLOB",
+];
+
 function splitTypeAndLength(columnType: string, dataType: string): {
   base: string;
   len: string;
@@ -118,13 +145,14 @@ function tabToDraft(tab: TableDesignTab, kind: DbKind): TableDesignDraft {
     onUpdate: fk.onUpdate ?? "CASCADE",
   }));
 
+  const isMysqlFamily = kind === "mysql" || kind === "mariadb";
   return {
     database: tab.database,
     schema: tab.schema ?? null,
     tableName: tab.tableName,
-    engine: kind === "postgres" ? "" : "InnoDB",
-    charset: kind === "postgres" ? "UTF8" : "utf8mb4",
-    collation: kind === "postgres" ? "" : "utf8mb4_unicode_ci",
+    engine: isMysqlFamily ? "InnoDB" : "",
+    charset: isMysqlFamily ? "utf8mb4" : "UTF8",
+    collation: isMysqlFamily ? "utf8mb4_unicode_ci" : "",
     tablespace: kind === "postgres" ? "pg_default" : "",
     comment: "",
     fields,
@@ -135,7 +163,8 @@ function tabToDraft(tab: TableDesignTab, kind: DbKind): TableDesignDraft {
 }
 
 export function TableDesigner({ tab }: TableDesignerProps) {
-  const { applyTableDesignSql, getProfileById, language } = useWorkbenchStore();
+  const { applyTableDesignSql, setTableDesignDirty, getProfileById, language } =
+    useWorkbenchStore();
   const isEn = language === "en";
   const profile = getProfileById(tab.profileId);
   const kind: DbKind = profile?.dbKind ?? "mysql";
@@ -164,7 +193,26 @@ export function TableDesigner({ tab }: TableDesignerProps) {
     return generateAlterTableSql(kind, originalDraft, draft);
   }, [tab.isNew, kind, originalDraft, draft]);
 
-  const typeChoices = kind === "postgres" ? PG_TYPES : MYSQL_TYPES;
+  const isDirty = Boolean(
+    tab.isNew ||
+      (!generatedSql.startsWith("-- 尚無結構變更") &&
+        !generatedSql.startsWith("-- No schema changes"))
+  );
+
+  useEffect(() => {
+    if (Boolean(tab.hasUnsavedChanges) !== isDirty) {
+      setTableDesignDirty(tab.id, isDirty);
+    }
+  }, [tab.id, tab.hasUnsavedChanges, isDirty, setTableDesignDirty]);
+
+  const typeChoices =
+    kind === "postgres"
+      ? PG_TYPES
+      : kind === "mssql"
+      ? MSSQL_TYPES
+      : kind === "sqlite"
+      ? SQLITE_TYPES
+      : MYSQL_TYPES;
 
   const handleAddItem = () => {
     if (subTab === "fields") {
@@ -176,8 +224,15 @@ export function TableDesigner({ tab }: TableDesignerProps) {
           {
             id: nextId,
             name: `col_${d.fields.length + 1}`,
-            dataType: kind === "postgres" ? "text" : "varchar",
-            length: kind === "postgres" ? "" : "100",
+            dataType:
+              kind === "postgres"
+                ? "text"
+                : kind === "sqlite"
+                ? "TEXT"
+                : kind === "mssql"
+                ? "nvarchar"
+                : "varchar",
+            length: kind === "postgres" || kind === "sqlite" ? "" : "100",
             nullable: true,
             isPrimaryKey: false,
             isAutoIncrement: false,
@@ -360,11 +415,11 @@ export function TableDesigner({ tab }: TableDesignerProps) {
             <span>
               {saving
                 ? isEn
-                  ? "Applying..."
-                  : "套用中..."
+                  ? "Saving..."
+                  : "儲存中..."
                 : isEn
-                ? "Save Structure"
-                : "儲存結構"}
+                ? "Save"
+                : "儲存"}
             </span>
           </button>
 
@@ -372,9 +427,10 @@ export function TableDesigner({ tab }: TableDesignerProps) {
             <span className="text-[#64748b]">{isEn ? "Table Name:" : "資料表名稱："}</span>
             <input
               type="text"
+              disabled={saving}
               value={draft.tableName}
               onChange={(e) => setDraft({ ...draft, tableName: e.target.value })}
-              className="h-6 w-44 rounded border border-[#cbd5e1] bg-white px-2 font-mono font-semibold outline-none focus:border-[#2563eb]"
+              className="h-6 w-44 rounded border border-[#cbd5e1] bg-white px-2 font-mono font-semibold outline-none focus:border-[#2563eb] disabled:opacity-50"
             />
           </div>
 
@@ -383,15 +439,16 @@ export function TableDesigner({ tab }: TableDesignerProps) {
               <span className="mx-1 h-4 border-l border-[#cbd5e1]" />
               <button
                 type="button"
+                disabled={saving}
                 onClick={handleAddItem}
-                className="flex items-center gap-1 rounded border border-[#cbd5e1] bg-white px-2 py-0.5 hover:bg-[#eff6ff]"
+                className="flex items-center gap-1 rounded border border-[#cbd5e1] bg-white px-2 py-0.5 hover:bg-[#eff6ff] disabled:opacity-40"
               >
                 <Plus className="h-3 w-3 text-[#16a34a]" />
                 <span>{isEn ? "Add" : "新增"}</span>
               </button>
               <button
                 type="button"
-                disabled={!selectedRowId}
+                disabled={saving || !selectedRowId}
                 onClick={handleDeleteSelected}
                 className="flex items-center gap-1 rounded border border-[#cbd5e1] bg-white px-2 py-0.5 hover:bg-[#fef2f2] disabled:opacity-40"
               >
@@ -405,7 +462,7 @@ export function TableDesigner({ tab }: TableDesignerProps) {
             <>
               <button
                 type="button"
-                disabled={!selectedRowId}
+                disabled={saving || !selectedRowId}
                 onClick={() => moveField(-1)}
                 title={isEn ? "Move Field Up" : "上移欄位"}
                 className="rounded border border-[#cbd5e1] bg-white p-1 hover:bg-[#f1f5f9] disabled:opacity-40"
@@ -414,7 +471,7 @@ export function TableDesigner({ tab }: TableDesignerProps) {
               </button>
               <button
                 type="button"
-                disabled={!selectedRowId}
+                disabled={saving || !selectedRowId}
                 onClick={() => moveField(1)}
                 title={isEn ? "Move Field Down" : "下移欄位"}
                 className="rounded border border-[#cbd5e1] bg-white p-1 hover:bg-[#f1f5f9] disabled:opacity-40"
@@ -992,7 +1049,7 @@ export function TableDesigner({ tab }: TableDesignerProps) {
 
         {subTab === "options" && (
           <div className="max-w-lg grid grid-cols-[120px_1fr] items-center gap-y-3 gap-x-3">
-            {kind !== "postgres" ? (
+            {(kind === "mysql" || kind === "mariadb") ? (
               <>
                 <label className="text-right text-[#475569]">
                   {isEn ? "Storage Engine:" : "儲存引擎："}

@@ -108,7 +108,9 @@ export function RightInspectorPane({ width }: RightInspectorPaneProps) {
         </div>
         <div className="mt-1 truncate text-[10px] text-[#64748b] font-mono">
           {profile
-            ? `${profile.dbKind.toUpperCase()} · ${profile.host}:${profile.port}`
+            ? profile.dbKind === "sqlite"
+              ? `SQLITE · ${profile.host || ":memory:"}`
+              : `${profile.dbKind.toUpperCase()} · ${profile.host}:${profile.port}`
             : language === "en"
             ? "Select a connection or object on the left"
             : "請選擇左側連線或物件"}

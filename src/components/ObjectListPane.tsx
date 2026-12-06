@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { t } from "../lib/i18n";
+import { formatQualifiedTable, hasSchemaHierarchy } from "../lib/sql-builder";
 import {
   Copy,
   Edit3,
@@ -58,6 +59,7 @@ export function ObjectListPane() {
     openTableDataTab,
     openTableDesignTab,
     openNewTableDesignTab,
+    openNewViewDesignTab,
     openQueryTab,
     openSavedQueryTab,
     deleteSavedQuery,
@@ -76,6 +78,15 @@ export function ObjectListPane() {
   const [renameTarget, setRenameTarget] = useState<{
     oldName: string;
     newName: string;
+  } | null>(null);
+  const [tableConfirm, setTableConfirm] = useState<{
+    kind: "drop" | "truncate";
+    profileId: string;
+    database: string;
+    schema: string | null;
+    tableName: string;
+    submitting: boolean;
+    error: string | null;
   } | null>(null);
 
   const activeSession =
@@ -261,9 +272,9 @@ export function ObjectListPane() {
                 profile.id,
                 database,
                 schema,
-                isPg
-                  ? `SELECT * FROM "${schema || "public"}"."${objName}" LIMIT 100;`
-                  : `SELECT * FROM \`${database}\`.\`${objName}\` LIMIT 100;`
+                profile.dbKind === "mssql"
+                  ? `SELECT TOP (100) * FROM ${formatQualifiedTable(profile.dbKind, database, schema, objName)};`
+                  : `SELECT * FROM ${formatQualifiedTable(profile.dbKind, database, schema, objName)} LIMIT 100;`
               ),
           },
           { id: "div1", divider: true },
@@ -294,14 +305,32 @@ export function ObjectListPane() {
             label: language === "en" ? "Truncate Table" : "清空資料表 (TRUNCATE)",
             icon: <Trash2 className="h-3.5 w-3.5" />,
             danger: true,
-            onClick: () => void truncateTable(profile.id, database, schema, objName),
+            onClick: () =>
+              setTableConfirm({
+                kind: "truncate",
+                profileId: profile.id,
+                database,
+                schema,
+                tableName: objName,
+                submitting: false,
+                error: null,
+              }),
           },
           {
             id: "drop",
             label: language === "en" ? "Drop Table" : "刪除資料表 (DROP)",
             icon: <Trash2 className="h-3.5 w-3.5" />,
             danger: true,
-            onClick: () => void dropTable(profile.id, database, schema, objName),
+            onClick: () =>
+              setTableConfirm({
+                kind: "drop",
+                profileId: profile.id,
+                database,
+                schema,
+                tableName: objName,
+                submitting: false,
+                error: null,
+              }),
           },
         ],
       });
@@ -364,20 +393,26 @@ export function ObjectListPane() {
             : "h-[26px] border-[#dcdfe6] bg-[#f8f9fb] px-2"
         }`}
       >
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
           <button
             type="button"
-            disabled={!selectedObjName || category !== "tables"}
+            disabled={!selectedObjName || (category !== "tables" && category !== "views")}
             onClick={() =>
               selectedObjName &&
               void openTableDataTab(profile.id, database, schema, selectedObjName)
             }
-            className={`flex items-center gap-1 px-2 py-0.5 disabled:opacity-40 ${
+            className={`flex shrink-0 items-center gap-1 px-2 py-0.5 whitespace-nowrap disabled:opacity-40 ${
               isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
             }`}
           >
-            <Table2 className="h-3 w-3 text-[#2563eb]" />
-            <span>{t(language, "openTable")}</span>
+            <Table2 className="h-3 w-3 shrink-0 text-[#2563eb]" />
+            <span>
+              {category === "views"
+                ? language === "en"
+                  ? "Open View"
+                  : "開啟檢視"
+                : t(language, "openTable")}
+            </span>
           </button>
           <button
             type="button"
@@ -386,41 +421,54 @@ export function ObjectListPane() {
               selectedObjName &&
               void openTableDesignTab(profile.id, database, schema, selectedObjName)
             }
-            className={`flex items-center gap-1 px-2 py-0.5 disabled:opacity-40 ${
+            className={`flex shrink-0 items-center gap-1 px-2 py-0.5 whitespace-nowrap disabled:opacity-40 ${
               isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
             }`}
           >
-            <Edit3 className="h-3 w-3 text-[#d97706]" />
+            <Edit3 className="h-3 w-3 shrink-0 text-[#d97706]" />
             <span>{t(language, "designTable")}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => openNewTableDesignTab(profile.id, database, schema)}
-            className={`flex items-center gap-1 px-2 py-0.5 ${
-              isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
-            }`}
-          >
-            <Plus className="h-3 w-3 text-[#2563eb]" />
-            <span>{t(language, "newTable")}</span>
-          </button>
+          {category === "views" ? (
+            <button
+              type="button"
+              onClick={() => openNewViewDesignTab(profile.id, database, schema)}
+              className={`flex shrink-0 items-center gap-1 px-2 py-0.5 whitespace-nowrap ${
+                isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
+              }`}
+            >
+              <Plus className="h-3 w-3 shrink-0 text-[#2563eb]" />
+              <span>{language === "en" ? "New View" : "新增檢視"}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openNewTableDesignTab(profile.id, database, schema)}
+              className={`flex shrink-0 items-center gap-1 px-2 py-0.5 whitespace-nowrap ${
+                isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
+              }`}
+            >
+              <Plus className="h-3 w-3 shrink-0 text-[#2563eb]" />
+              <span>{t(language, "newTable")}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => openQueryTab(profile.id, database, schema)}
-            className={`flex items-center gap-1 px-2 py-0.5 ${
+            className={`flex shrink-0 items-center gap-1 px-2 py-0.5 whitespace-nowrap ${
               isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
             }`}
           >
-            <Plus className="h-3 w-3 text-[#16a34a]" />
+            <Plus className="h-3 w-3 shrink-0 text-[#16a34a]" />
             <span>{t(language, "newQuery")}</span>
           </button>
           <button
             type="button"
             onClick={() => void loadScopeObjects(profile.id, database, schema)}
-            className={`flex items-center gap-1 px-2 py-0.5 ${
+            className={`flex shrink-0 items-center gap-1 px-2 py-0.5 whitespace-nowrap ${
               isMac ? "rounded-md hover:bg-black/6" : "rounded hover:bg-[#e2e8f0]"
             }`}
           >
-            <RefreshCw className="h-3 w-3 text-[#475569]" />
+            <RefreshCw className="h-3 w-3 shrink-0 text-[#475569]" />
             <span>{t(language, "refresh")}</span>
           </button>
 
@@ -432,7 +480,9 @@ export function ObjectListPane() {
               { id: "tables", label: t(language, "tables") },
               { id: "views", label: t(language, "views") },
               { id: "routines", label: t(language, "routines") },
-              ...(isPg ? [{ id: "sequences", label: t(language, "sequences") }] : []),
+              ...(hasSchemaHierarchy(profile.dbKind)
+                ? [{ id: "sequences", label: t(language, "sequences") }]
+                : []),
               { id: "queries", label: t(language, "queries") },
             ] as { id: ObjectCategory; label: string }[]
           ).map((cat) => (
@@ -872,6 +922,92 @@ export function ObjectListPane() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Drop / Truncate Table Confirmation Modal */}
+      {tableConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div className="w-full max-w-sm rounded-lg border border-[#cbd5e1] bg-white shadow-2xl text-xs">
+            <div className="flex items-center justify-between border-b border-[#e2e8f0] px-4 py-2.5 font-semibold text-[#dc2626]">
+              <span className="flex items-center gap-2">
+                <Trash2 className="h-4 w-4" />
+                {tableConfirm.kind === "drop"
+                  ? language === "en"
+                    ? "Drop Table"
+                    : "刪除資料表 (DROP TABLE)"
+                  : language === "en"
+                  ? "Truncate Table"
+                  : "清空資料表 (TRUNCATE TABLE)"}
+              </span>
+            </div>
+            <div className="space-y-2.5 p-4">
+              <p className="leading-relaxed">
+                {tableConfirm.kind === "drop"
+                  ? language === "en"
+                    ? `Are you sure you want to permanently drop table "${tableConfirm.tableName}"? Both structure and all data will be lost.`
+                    : `確定要永久刪除資料表「${tableConfirm.tableName}」嗎？資料表結構與所有資料將會遺失且無法復原。`
+                  : language === "en"
+                  ? `Are you sure you want to truncate table "${tableConfirm.tableName}"? All rows in this table will be permanently deleted.`
+                  : `確定要清空資料表「${tableConfirm.tableName}」嗎？此資料表內的所有資料列將會被永久刪除且無法復原。`}
+              </p>
+              {tableConfirm.error && (
+                <div className="rounded border border-[#fecaca] bg-[#fef2f2] px-2.5 py-2 font-mono text-[11px] text-[#991b1b] break-all">
+                  {tableConfirm.error}
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[#e2e8f0] px-4 py-2.5">
+              <button
+                type="button"
+                disabled={tableConfirm.submitting}
+                onClick={() => setTableConfirm(null)}
+                className="rounded border border-[#cbd5e1] px-3 py-1.5 hover:bg-black/5 disabled:opacity-50"
+              >
+                {t(language, "cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={tableConfirm.submitting}
+                onClick={async () => {
+                  setTableConfirm((prev) =>
+                    prev ? { ...prev, submitting: true, error: null } : null
+                  );
+                  try {
+                    if (tableConfirm.kind === "drop") {
+                      await dropTable(
+                        tableConfirm.profileId,
+                        tableConfirm.database,
+                        tableConfirm.schema,
+                        tableConfirm.tableName
+                      );
+                    } else {
+                      await truncateTable(
+                        tableConfirm.profileId,
+                        tableConfirm.database,
+                        tableConfirm.schema,
+                        tableConfirm.tableName
+                      );
+                    }
+                    setTableConfirm(null);
+                  } catch (err) {
+                    setTableConfirm((prev) =>
+                      prev ? { ...prev, submitting: false, error: String(err) } : null
+                    );
+                  }
+                }}
+                className="rounded bg-[#dc2626] px-3.5 py-1.5 font-medium text-white hover:bg-[#b91c1c] disabled:opacity-50"
+              >
+                {tableConfirm.kind === "drop"
+                  ? language === "en"
+                    ? "Drop"
+                    : "確定刪除"
+                  : language === "en"
+                  ? "Truncate"
+                  : "確定清空"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

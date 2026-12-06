@@ -72,29 +72,79 @@ const DB_BADGE: Record<DbKind, { label: string; color: string }> = {
   mysql: { label: "MySQL", color: "#2563eb" },
   mariadb: { label: "MariaDB", color: "#0d9488" },
   postgres: { label: "PG", color: "#4f46e5" },
+  mssql: { label: "MSSQL", color: "#dc2626" },
+  sqlite: { label: "SQLite", color: "#0284c7" },
 };
+
+function defaultPortForKind(kind: DbKind): number {
+  switch (kind) {
+    case "postgres":
+      return 5432;
+    case "mssql":
+      return 1433;
+    case "sqlite":
+      return 0;
+    default:
+      return 3306;
+  }
+}
+
+function defaultUserForKind(kind: DbKind): string {
+  switch (kind) {
+    case "postgres":
+      return "postgres";
+    case "mssql":
+      return "sa";
+    case "sqlite":
+      return "";
+    default:
+      return "root";
+  }
+}
+
+function defaultColorForKind(kind: DbKind): string {
+  switch (kind) {
+    case "mariadb":
+      return "#0d9488";
+    case "postgres":
+      return "#4f46e5";
+    case "mssql":
+      return "#dc2626";
+    case "sqlite":
+      return "#0284c7";
+    default:
+      return "#2563eb";
+  }
+}
+
+function defaultDatabaseForKind(kind: DbKind): string | null {
+  if (kind === "postgres") return "postgres";
+  if (kind === "mssql") return "master";
+  return null;
+}
 
 function createEmptyProfile(kind: DbKind, folder: string | null = null): ConnectionProfile {
   const now = new Date().toISOString();
-  const isPg = kind === "postgres";
+  const siteNameMap: Record<DbKind, string> = {
+    mysql: "New MySQL Site",
+    mariadb: "New MariaDB Site",
+    postgres: "New PostgreSQL Site",
+    mssql: "New MS SQL Server Site",
+    sqlite: "New SQLite Database",
+  };
   return {
     id: `conn-${Date.now()}`,
-    name:
-      kind === "mysql"
-        ? "New MySQL Site"
-        : kind === "mariadb"
-        ? "New MariaDB Site"
-        : "New PostgreSQL Site",
+    name: siteNameMap[kind],
     groupName: folder,
     dbKind: kind,
-    host: "127.0.0.1",
-    port: isPg ? 5432 : 3306,
-    initialDatabase: isPg ? "postgres" : null,
-    username: isPg ? "postgres" : "root",
+    host: kind === "sqlite" ? "" : "127.0.0.1",
+    port: defaultPortForKind(kind),
+    initialDatabase: defaultDatabaseForKind(kind),
+    username: defaultUserForKind(kind),
     password: "",
-    savePassword: true,
-    color: kind === "mysql" ? "#2563eb" : kind === "mariadb" ? "#0d9488" : "#4f46e5",
-    encoding: isPg ? "UTF8" : "utf8mb4",
+    savePassword: kind !== "sqlite",
+    color: defaultColorForKind(kind),
+    encoding: kind === "mysql" || kind === "mariadb" ? "utf8mb4" : "UTF8",
     keepaliveSecs: 60,
     connectTimeoutSecs: 10,
     autoConnect: false,
@@ -171,6 +221,7 @@ export function ConnectionModal({
   const [manageOpen, setManageOpen] = useState(false);
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [saveSshSecret, setSaveSshSecret] = useState(true);
+  const [lastSqliteFilePath, setLastSqliteFilePath] = useState("");
   const [subPrompt, setSubPrompt] = useState<SubPromptState>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
 
@@ -279,37 +330,73 @@ export function ConnectionModal({
   };
 
   const handleDbKindChange = (nextKind: DbKind) => {
-    const prevIsPg = draft.dbKind === "postgres";
-    const nextIsPg = nextKind === "postgres";
+    const prevKind = draft.dbKind;
+    const prevDefaultPort = defaultPortForKind(prevKind);
+    const prevDefaultUser = defaultUserForKind(prevKind);
+    const prevDefaultDb = defaultDatabaseForKind(prevKind);
+
+    if (nextKind === "sqlite" && (activeTab === "ssl" || activeTab === "ssh" || activeTab === "http")) {
+      setActiveTab("general");
+    }
+
+    const looksLikeSqlitePath = (val: string) => {
+      const trimmed = val.trim();
+      return (
+        trimmed.toLowerCase() === ":memory:" ||
+        trimmed.includes("/") ||
+        trimmed.includes("\\") ||
+        /\.(db|sqlite|sqlite3|db3)$/i.test(trimmed)
+      );
+    };
+
     setDraft((prev) => ({
       ...prev,
       dbKind: nextKind,
-      color:
-        nextKind === "mysql"
-          ? "#2563eb"
-          : nextKind === "mariadb"
-          ? "#0d9488"
-          : "#4f46e5",
+      color: defaultColorForKind(nextKind),
+      host:
+        nextKind === "sqlite"
+          ? looksLikeSqlitePath(prev.host)
+            ? prev.host
+            : lastSqliteFilePath
+          : prevKind === "sqlite" && (!prev.host.trim() || looksLikeSqlitePath(prev.host))
+          ? "127.0.0.1"
+          : prev.host,
       port:
-        prev.port === (prevIsPg ? 5432 : 3306)
-          ? nextIsPg
-            ? 5432
-            : 3306
+        nextKind === "sqlite"
+          ? 0
+          : prev.port === prevDefaultPort || prev.port === 0
+          ? defaultPortForKind(nextKind)
           : prev.port,
       username:
-        prev.username === (prevIsPg ? "postgres" : "root")
-          ? nextIsPg
-            ? "postgres"
-            : "root"
+        nextKind === "sqlite"
+          ? ""
+          : prev.username === prevDefaultUser || !prev.username.trim()
+          ? defaultUserForKind(nextKind)
           : prev.username,
       initialDatabase:
-        prevIsPg && !nextIsPg && prev.initialDatabase === "postgres"
+        nextKind === "sqlite"
           ? null
-          : !prevIsPg && nextIsPg && !prev.initialDatabase
-          ? "postgres"
+          : prev.initialDatabase === prevDefaultDb || !prev.initialDatabase
+          ? defaultDatabaseForKind(nextKind)
           : prev.initialDatabase,
-      encoding: nextIsPg ? "UTF8" : "utf8mb4",
+      encoding: nextKind === "mysql" || nextKind === "mariadb" ? "utf8mb4" : "UTF8",
     }));
+  };
+
+  const handlePickSqliteFile = async (mode: "open" | "save") => {
+    try {
+      const picked = await tauriApi.pickSqliteFile(mode);
+      if (picked) {
+        setLastSqliteFilePath(picked);
+        setDraft((prev) => ({ ...prev, host: picked }));
+        setNotice(null);
+      }
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: language === "en" ? `File picker failed: ${String(err)}` : `檔案選擇失敗：${String(err)}`,
+      });
+    }
   };
 
   const handleSaveDraft = async (opts?: {
@@ -317,7 +404,11 @@ export function ConnectionModal({
     folderOverride?: string | null;
     asNew?: boolean;
   }): Promise<ConnectionProfile | null> => {
-    const name = (opts?.nameOverride ?? draft.name).trim() || `${draft.username}@${draft.host}`;
+    const fallbackSiteName =
+      draft.dbKind === "sqlite"
+        ? draft.host.trim() || "SQLite Database"
+        : `${draft.username}@${draft.host}`;
+    const name = (opts?.nameOverride ?? draft.name).trim() || fallbackSiteName;
     const groupName =
       opts?.folderOverride !== undefined
         ? opts.folderOverride
@@ -326,7 +417,14 @@ export function ConnectionModal({
     if (!draft.host.trim()) {
       setNotice({
         type: "error",
-        text: language === "en" ? "Please enter host or IP address" : "請輸入主機名稱或 IP 位址",
+        text:
+          draft.dbKind === "sqlite"
+            ? language === "en"
+              ? "Please enter SQLite database file path (or :memory:)"
+              : "請輸入 SQLite 資料庫檔案路徑（或 :memory:）"
+            : language === "en"
+            ? "Please enter host or IP address"
+            : "請輸入主機名稱或 IP 位址",
       });
       return null;
     }
@@ -458,13 +556,19 @@ export function ConnectionModal({
       : "bg-white border-[#cbd5e1] text-[#1f2329] hover:bg-[#eff6ff] hover:border-[#93c5fd] disabled:opacity-45"
   }`;
 
-  const tabItems: { id: ModalTab; label: string }[] = [
-    { id: "general", label: t(language, "tabGeneral") },
-    { id: "ssl", label: t(language, "tabSsl") },
-    { id: "ssh", label: t(language, "tabSsh") },
-    { id: "http", label: t(language, "tabHttp") },
-    { id: "advanced", label: t(language, "tabAdvanced") },
-  ];
+  const isSqlite = draft.dbKind === "sqlite";
+  const tabItems: { id: ModalTab; label: string }[] = isSqlite
+    ? [
+        { id: "general", label: t(language, "tabGeneral") },
+        { id: "advanced", label: t(language, "tabAdvanced") },
+      ]
+    : [
+        { id: "general", label: t(language, "tabGeneral") },
+        { id: "ssl", label: t(language, "tabSsl") },
+        { id: "ssh", label: t(language, "tabSsh") },
+        { id: "http", label: t(language, "tabHttp") },
+        { id: "advanced", label: t(language, "tabAdvanced") },
+      ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px] select-none">
@@ -984,7 +1088,9 @@ export function ConnectionModal({
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-semibold">{child.name}</div>
                             <div className="truncate font-mono text-[10px] text-[#64748b]">
-                              {badge.label} · {child.username}@{child.host}:{child.port}
+                              {child.dbKind === "sqlite"
+                                ? `${badge.label} · ${child.host || ":memory:"}`
+                                : `${badge.label} · ${child.username}@${child.host}:${child.port}`}
                             </div>
                           </div>
                         </div>
@@ -1037,7 +1143,7 @@ export function ConnectionModal({
                             : "border-[#cbd5e1] bg-white text-[#1f2329]"
                         }`}
                       >
-                        {(["mysql", "mariadb", "postgres"] as DbKind[]).map((kind) => {
+                        {(["mysql", "mariadb", "postgres", "mssql", "sqlite"] as DbKind[]).map((kind) => {
                           const meta = DB_ENGINE_META[kind];
                           const active = draft.dbKind === kind;
                           return (
@@ -1150,108 +1256,226 @@ export function ConnectionModal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-[1fr_110px] gap-3">
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#64748b]">
-                            {t(language, "host")}
-                          </label>
-                          <input
-                            type="text"
-                            value={draft.host}
-                            onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-                            placeholder="127.0.0.1"
-                            className={`${inputCls} font-mono`}
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#64748b]">
-                            {t(language, "port")}
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={65535}
-                            value={draft.port}
-                            onChange={(e) =>
-                              setDraft({ ...draft, port: Number(e.target.value) || 3306 })
-                            }
-                            className={`${inputCls} font-mono text-right`}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#64748b]">
-                            {t(language, "username")}
-                          </label>
-                          <input
-                            type="text"
-                            value={draft.username}
-                            onChange={(e) =>
-                              setDraft({ ...draft, username: e.target.value })
-                            }
-                            className={`${inputCls} font-mono`}
-                          />
-                        </div>
-                        <div>
-                          <div className="mb-1 flex items-center justify-between text-[11px] text-[#64748b]">
-                            <span>{t(language, "password")}</span>
-                            <label className="flex items-center gap-1 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={draft.savePassword}
-                                onChange={(e) =>
-                                  setDraft({ ...draft, savePassword: e.target.checked })
-                                }
-                              />
-                              <span>{t(language, "savePassword")}</span>
+                      {isSqlite ? (
+                        <div className="space-y-3">
+                          <div>
+                            <label className="mb-1 block text-[11px] text-[#64748b]">
+                              {t(language, "sqliteStorageMode")}
                             </label>
-                          </div>
-                          <div className="relative">
-                            <input
-                              type={showPassword ? "text" : "password"}
-                              value={draft.password ?? ""}
-                              onChange={(e) =>
-                                setDraft({ ...draft, password: e.target.value })
-                              }
-                              placeholder="••••••••"
-                              className={`${inputCls} pr-7`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPassword((v) => !v)}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100"
+                            <div
+                              className={`inline-flex rounded border p-0.5 ${
+                                isDark
+                                  ? "border-[#3f3f46] bg-[#18181b]"
+                                  : "border-[#cbd5e1] bg-[#f1f5f9]"
+                              }`}
                             >
-                              {showPassword ? (
-                                <EyeOff className="h-3.5 w-3.5" />
-                              ) : (
-                                <Eye className="h-3.5 w-3.5" />
-                              )}
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (draft.host.trim().toLowerCase() === ":memory:") {
+                                    setDraft({ ...draft, host: lastSqliteFilePath });
+                                  }
+                                }}
+                                className={`flex items-center gap-1.5 rounded px-3 py-1 text-[11px] font-medium transition ${
+                                  draft.host.trim().toLowerCase() !== ":memory:"
+                                    ? isDark
+                                      ? "bg-[#2563eb] text-white shadow-sm"
+                                      : "bg-white text-[#1d4ed8] shadow-sm"
+                                    : "text-[#64748b] hover:text-[#111827] dark:hover:text-white"
+                                }`}
+                              >
+                                <FolderOpen className="h-3.5 w-3.5" />
+                                <span>{t(language, "sqliteModeFile")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const current = draft.host.trim();
+                                  if (current && current.toLowerCase() !== ":memory:") {
+                                    setLastSqliteFilePath(current);
+                                  }
+                                  setDraft({ ...draft, host: ":memory:" });
+                                }}
+                                className={`flex items-center gap-1.5 rounded px-3 py-1 text-[11px] font-medium transition ${
+                                  draft.host.trim().toLowerCase() === ":memory:"
+                                    ? isDark
+                                      ? "bg-[#2563eb] text-white shadow-sm"
+                                      : "bg-white text-[#1d4ed8] shadow-sm"
+                                    : "text-[#64748b] hover:text-[#111827] dark:hover:text-white"
+                                }`}
+                              >
+                                <Database className="h-3.5 w-3.5" />
+                                <span>{t(language, "sqliteModeMemory")}</span>
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      </div>
 
-                      <div>
-                        <label className="mb-1 block text-[11px] text-[#64748b]">
-                          {t(language, "defaultDb")}
-                        </label>
-                        <input
-                          type="text"
-                          value={draft.initialDatabase ?? ""}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              initialDatabase: e.target.value.trim() || null,
-                            })
-                          }
-                          placeholder={
-                            draft.dbKind === "postgres" ? "postgres" : t(language, "leaveEmptyForAllDbs")
-                          }
-                          className={`${inputCls} font-mono`}
-                        />
-                      </div>
+                          {draft.host.trim().toLowerCase() === ":memory:" ? (
+                            <div
+                              className={`rounded border px-3 py-2.5 text-[11px] leading-relaxed ${
+                                isDark
+                                  ? "border-[#0284c7]/40 bg-[#0284c7]/10 text-[#bae6fd]"
+                                  : "border-[#bae6fd] bg-[#f0f9ff] text-[#0369a1]"
+                              }`}
+                            >
+                              {t(language, "sqliteMemoryDesc")}
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <div>
+                                <label className="mb-1 block text-[11px] text-[#64748b]">
+                                  {t(language, "sqliteFilePath")}
+                                </label>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={draft.host}
+                                    onChange={(e) => {
+                                      setLastSqliteFilePath(e.target.value);
+                                      setDraft({ ...draft, host: e.target.value });
+                                    }}
+                                    placeholder={t(language, "sqliteFilePlaceholder")}
+                                    className={`${inputCls} flex-1 font-mono`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePickSqliteFile("open")}
+                                    className={`${dialogBtnCls} px-2.5 shrink-0`}
+                                    title={t(language, "sqliteBrowseFile")}
+                                  >
+                                    <FolderOpen className="h-3.5 w-3.5 text-[#0284c7]" />
+                                    <span>{t(language, "sqliteBrowseFile")}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePickSqliteFile("save")}
+                                    className={`${dialogBtnCls} px-2.5 shrink-0`}
+                                    title={t(language, "sqliteNewFile")}
+                                  >
+                                    <Plus className="h-3.5 w-3.5 text-[#16a34a]" />
+                                    <span>{t(language, "sqliteNewFile")}</span>
+                                  </button>
+                                </div>
+                              </div>
+                              <p className="text-[11px] text-[#64748b]">
+                                {t(language, "sqliteFileHint")}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-[1fr_110px] gap-3">
+                            <div>
+                              <label className="mb-1 block text-[11px] text-[#64748b]">
+                                {t(language, "host")}
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.host}
+                                onChange={(e) => setDraft({ ...draft, host: e.target.value })}
+                                placeholder="127.0.0.1"
+                                className={`${inputCls} font-mono`}
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] text-[#64748b]">
+                                {t(language, "port")}
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={65535}
+                                value={draft.port}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    port: Number(e.target.value) || defaultPortForKind(draft.dbKind),
+                                  })
+                                }
+                                className={`${inputCls} font-mono text-right`}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <label className="mb-1 block text-[11px] text-[#64748b]">
+                                {t(language, "username")}
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.username}
+                                onChange={(e) =>
+                                  setDraft({ ...draft, username: e.target.value })
+                                }
+                                className={`${inputCls} font-mono`}
+                              />
+                            </div>
+                            <div>
+                              <div className="mb-1 flex items-center justify-between text-[11px] text-[#64748b]">
+                                <span>{t(language, "password")}</span>
+                                <label className="flex items-center gap-1 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={draft.savePassword}
+                                    onChange={(e) =>
+                                      setDraft({ ...draft, savePassword: e.target.checked })
+                                    }
+                                  />
+                                  <span>{t(language, "savePassword")}</span>
+                                </label>
+                              </div>
+                              <div className="relative">
+                                <input
+                                  type={showPassword ? "text" : "password"}
+                                  value={draft.password ?? ""}
+                                  onChange={(e) =>
+                                    setDraft({ ...draft, password: e.target.value })
+                                  }
+                                  placeholder="••••••••"
+                                  className={`${inputCls} pr-7`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPassword((v) => !v)}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 opacity-60 hover:opacity-100"
+                                >
+                                  {showPassword ? (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[11px] text-[#64748b]">
+                              {t(language, "defaultDb")}
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.initialDatabase ?? ""}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  initialDatabase: e.target.value.trim() || null,
+                                })
+                              }
+                              placeholder={
+                                draft.dbKind === "postgres"
+                                  ? "postgres"
+                                  : draft.dbKind === "mssql"
+                                  ? "master"
+                                  : t(language, "leaveEmptyForAllDbs")
+                              }
+                              className={`${inputCls} font-mono`}
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
 

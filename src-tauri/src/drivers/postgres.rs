@@ -7,7 +7,10 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow, PgSslMode};
 use sqlx::{Column, Either, Executor, Row, TypeInfo, ValueRef};
 use tokio::sync::RwLock;
 
-use crate::drivers::{bytes_to_hex_preview, preview_sql, split_sql_statements, DatabaseDriver, MAX_QUERY_ROWS};
+use crate::drivers::{
+    bytes_to_hex_preview, might_return_rows, preview_sql, split_sql_statements, DatabaseDriver,
+    MAX_QUERY_ROWS,
+};
 use crate::models::{
     BatchQueryResponse, ColumnInfo, ConnectionProfile, ConnectionTestResult, DatabaseInfo, DbKind,
     ForeignKeyInfo, IndexInfo, QueryColumn, QueryResultSet, RoutineInfo, SchemaInfo, SequenceInfo,
@@ -142,6 +145,19 @@ impl PostgresDriver {
                     }
                     Err(e) => return Err(format!("Query execution error: {e}")),
                 }
+            }
+        }
+
+        if columns.is_empty() && rows.is_empty() && might_return_rows(sql) {
+            if let Ok(desc) = conn.describe(sql).await {
+                columns = desc
+                    .columns()
+                    .iter()
+                    .map(|c| QueryColumn {
+                        name: c.name().to_string(),
+                        data_type: c.type_info().name().to_string(),
+                    })
+                    .collect();
             }
         }
 

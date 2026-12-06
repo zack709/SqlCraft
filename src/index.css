@@ -284,3 +284,16 @@ html[data-theme="dark"] select optgroup {
 html[data-theme="dark"] .disabled\:bg-\[\#f1f5f9\]:disabled {
   background-color: #27272a !important;
 }
+
+html[data-theme="dark"] .focus\:bg-white:focus {
+  background-color: #27272c !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="dark"] .hover\:bg-white\/60:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-theme="dark"] .border-b-white {
+  border-bottom-color: #1e1e22 !important;
+}

@@ -5,6 +5,26 @@ All notable changes to **SqlCraft** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-06
+
+### Added
+- **Database Management in Explorer (`ConnectionTree.tsx`, `sql-builder.ts`, `workbenchStore.ts`)**: Added `Add`, `Edit`, and `Delete` database buttons to the sidebar header across all engines (plus `Create/Edit/Delete Database` in context menus), with live SQL preview for MySQL/MariaDB, PostgreSQL, MS SQL Server, and SQLite (`ATTACH` / `DETACH`).
+- **Navicat-Style View Designer (`ViewDesigner.tsx`)**: Added a dedicated `view-design` tab opened via `New View...` in the Views context menu or Object List toolbar, featuring `Save`, `Preview` (inline execution result grid), `Beautify SQL`, and `Definition` / `SQL Preview` sub-tabs.
+- **Function Wizard & Routine Designer (`FunctionWizardModal.tsx`, `RoutineDesigner.tsx`)**: Added a 3-step `Function Wizard` dialog (Routine Type & Name, Parameters grid, Characteristics/Security options with `Show wizard next time` toggle) and a dedicated `routine-design` tab (`Save`, `Execute`, `Stop`, `Find`, `Word Wrap`, `Definition` / `SQL Preview`), plus context menu actions (`Design`, `New`, `Delete`, `Execute`, `Rename`, `Refresh`).
+- **Expandable Table Columns in Tree (`ConnectionTree.tsx`)**: Indented table/view items and added expand/collapse arrows on table nodes to inspect columns, primary keys, and data types directly in the explorer tree.
+- **Inline Rename & Shortcuts (`ConnectionTree.tsx`, `workbenchStore.ts`)**: Added Navicat-style inline renaming for Tables, Views (`renameView`), and Routines (`renameRoutine`), triggered via context menu or `F2` (Windows/Linux) / `Enter` (macOS).
+- **Safety Confirmations (`ConnectionTree.tsx`, `ObjectListPane.tsx`, `WorkspaceTabs.tsx`)**: Added confirmation dialogs before `DROP TABLE`, `TRUNCATE TABLE`, `DROP VIEW`, `DROP PROCEDURE/FUNCTION`, and when closing unsaved Table, View, or Routine design tabs.
+
+### Changed
+- **Close Connection Flow (`ConnectionTree.tsx`, `workbenchStore.ts`)**: Closing a connection now closes its session tab (and opens Site Manager automatically if no session tabs remain).
+- **Table Designer Toolbar (`TableDesigner.tsx`)**: Renamed `Save Structure` to `Save` and disabled `Add`, `Delete`, `Table Name`, and field reorder buttons while saving.
+- **Explorer Context Menu Cleanup (`ConnectionTree.tsx`)**: Removed connection management items from the explorer blank-area context menu and hid `New Database...` for SQLite connections in context menus.
+
+### Fixed
+- **Empty Table Columns & Row Insertion (`mysql.rs`, `postgres.rs`, `sqlite.rs`, `mod.rs`, `workbenchStore.ts`, `DataViewerGrid.tsx`)**: Used `conn.describe(sql)` fallback (`might_return_rows`) in Rust drivers and `tableColumns` fallback in the grid so empty tables always display column headers and allow inserting new rows.
+- **Dark Mode Table Designer Focus Input (`src/index.css`)**: Added dark-theme overrides for `.focus:bg-white` and `.border-b-white` so focused cell inputs remain readable in dark mode.
+- **False Unsaved State on Tab Switch (`MonacoSqlEditor.tsx`, `WorkspaceTabs.tsx`, `workbenchStore.ts`)**: Added `isSyncingExternalValueRef` guard and `key={activeTab.id}` on tab panes so switching between tabs no longer triggers spurious `hasUnsavedChanges` state.
+
 ## [0.1.2] - 2026-11-18
 
 ### Added

@@ -275,3 +275,25 @@ pub async fn save_app_config(
 ) -> Result<AppConfig, String> {
     state.store.save_app_config(&config)
 }
+
+#[tauri::command]
+pub async fn pick_sqlite_file(mode: Option<String>) -> Result<Option<String>, String> {
+    let dialog = rfd::AsyncFileDialog::new()
+        .add_filter("SQLite Database", &["db", "sqlite", "sqlite3", "db3"])
+        .add_filter("All Files", &["*"]);
+
+    let picked = if mode.as_deref() == Some("save") {
+        dialog
+            .set_title("Create / Select SQLite Database")
+            .set_file_name("database.db")
+            .save_file()
+            .await
+    } else {
+        dialog
+            .set_title("Open SQLite Database")
+            .pick_file()
+            .await
+    };
+
+    Ok(picked.map(|handle| handle.path().to_string_lossy().into_owned()))
+}

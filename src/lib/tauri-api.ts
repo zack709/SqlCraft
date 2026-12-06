@@ -22,6 +22,8 @@ function normalizeDbKind(raw: unknown): DbKind {
   const s = String(raw || "mysql").toLowerCase();
   if (s === "mariadb") return "mariadb";
   if (s === "postgres" || s === "postgresql") return "postgres";
+  if (s === "mssql" || s === "sqlserver" || s === "sql_server") return "mssql";
+  if (s === "sqlite" || s === "sqlite3") return "sqlite";
   return "mysql";
 }
 
@@ -410,5 +412,12 @@ export const tauriApi = {
       return config;
     }
     return invoke<AppConfig>("save_app_config", { config });
+  },
+
+  async pickSqliteFile(mode: "open" | "save" = "open"): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      return null;
+    }
+    return invoke<string | null>("pick_sqlite_file", { mode });
   },
 };

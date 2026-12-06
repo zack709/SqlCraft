@@ -82,7 +82,7 @@ export function exportToSqlInsert(
   const tupleSqls = result.rows.map(
     (row) =>
       `(${result.columns
-        .map((_, idx) => escapeSqlLiteral(row[idx]))
+        .map((_, idx) => escapeSqlLiteral(row[idx], opts.kind))
         .join(", ")})`
   );
 

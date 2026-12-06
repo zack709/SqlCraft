@@ -1,5 +1,7 @@
+pub mod mssql;
 pub mod mysql;
 pub mod postgres;
+pub mod sqlite;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -108,6 +110,79 @@ pub fn preview_sql(sql: &str) -> String {
     }
 }
 
+/// Returns true if a SQL statement may produce a result set (rows/columns),
+/// used to fetch column metadata via `describe()` when a query returns 0 rows.
+pub fn might_return_rows(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < len && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i < len && bytes[i] == b'#' {
+            i += 1;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < len {
+                i += 2;
+            } else {
+                return false;
+            }
+            continue;
+        }
+        if i < len && bytes[i] == b'(' {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+
+    let rest = &sql[i..];
+    let first_word: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
+        .collect::<String>()
+        .to_ascii_uppercase();
+
+    if matches!(
+        first_word.as_str(),
+        "SELECT"
+            | "WITH"
+            | "SHOW"
+            | "DESCRIBE"
+            | "DESC"
+            | "EXPLAIN"
+            | "PRAGMA"
+            | "VALUES"
+            | "TABLE"
+    ) {
+        return true;
+    }
+
+    if matches!(first_word.as_str(), "INSERT" | "UPDATE" | "DELETE" | "REPLACE") {
+        return rest.to_ascii_uppercase().contains("RETURNING");
+    }
+
+    false
+}
+
 pub fn bytes_to_hex_preview(bytes: &[u8]) -> String {
     const MAX_PREVIEW_BYTES: usize = 256;
     let slice = &bytes[..bytes.len().min(MAX_PREVIEW_BYTES)];
@@ -135,6 +210,7 @@ pub fn split_sql_statements(sql: &str) -> Vec<String> {
     let mut in_single = false;
     let mut in_double = false;
     let mut in_backtick = false;
+    let mut in_bracket = false;
     let mut in_line_comment = false;
     let mut in_block_comment = false;
     let mut dollar_tag: Option<String> = None;
@@ -214,6 +290,18 @@ pub fn split_sql_statements(sql: &str) -> Vec<String> {
             continue;
         }
 
+        if in_bracket {
+            if b == b']' {
+                if i + 1 < len && bytes[i + 1] == b']' {
+                    i += 2;
+                    continue;
+                }
+                in_bracket = false;
+            }
+            i += 1;
+            continue;
+        }
+
         // Outside all quotes/comments
         if b == b'-' && i + 1 < len && bytes[i + 1] == b'-' {
             in_line_comment = true;
@@ -242,6 +330,11 @@ pub fn split_sql_statements(sql: &str) -> Vec<String> {
         }
         if b == b'`' {
             in_backtick = true;
+            i += 1;
+            continue;
+        }
+        if b == b'[' {
+            in_bracket = true;
             i += 1;
             continue;
         }
@@ -320,7 +413,7 @@ impl ConnectionManager {
         profile: &ConnectionProfile,
     ) -> Result<Arc<dyn DatabaseDriver>, String> {
         let mut effective = profile.clone();
-        if profile.ssh.use_ssh {
+        if profile.ssh.use_ssh && effective.db_kind != DbKind::Sqlite {
             let local_port = self
                 .ssh_tunnels
                 .start_tunnel(tunnel_id, &profile.ssh, &profile.host, profile.port)
@@ -329,7 +422,7 @@ impl ConnectionManager {
             effective.port = local_port;
         }
 
-        if effective.http_tunnel.use_http_tunnel {
+        if effective.http_tunnel.use_http_tunnel && effective.db_kind != DbKind::Sqlite {
             return Err(
                 "HTTP tunnel execution transport is scheduled for Phase 3+; direct TCP and SSH tunnels are active in Phase 2."
                     .to_string(),
@@ -343,6 +436,14 @@ impl ConnectionManager {
             }
             DbKind::Postgres => {
                 let drv = postgres::PostgresDriver::connect(&effective).await?;
+                Ok(Arc::new(drv))
+            }
+            DbKind::Mssql => {
+                let drv = mssql::MssqlDriver::connect(&effective).await?;
+                Ok(Arc::new(drv))
+            }
+            DbKind::Sqlite => {
+                let drv = sqlite::SqliteDriver::connect(&effective).await?;
                 Ok(Arc::new(drv))
             }
         }

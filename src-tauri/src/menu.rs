@@ -16,7 +16,7 @@ pub fn build_app_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error>
             authors: Some(vec!["SqlCraft Contributors".into()]),
             copyright: Some("Copyright © 2026 SqlCraft Contributors".into()),
             comments: Some(
-                "Cross-platform database workbench for MySQL, MariaDB, and PostgreSQL.".into(),
+                "Cross-platform database workbench for MySQL, MariaDB, PostgreSQL, MS SQL Server, and SQLite.".into(),
             ),
             license: Some("Apache-2.0 + Commons Clause 1.0".into()),
             ..Default::default()
@@ -51,6 +51,8 @@ pub fn build_app_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error>
         )
         .item(&MenuItemBuilder::with_id("new_mariadb", "新增 MariaDB 連線...").build(app)?)
         .item(&MenuItemBuilder::with_id("new_postgres", "新增 PostgreSQL 連線...").build(app)?)
+        .item(&MenuItemBuilder::with_id("new_mssql", "新增 MS SQL Server 連線...").build(app)?)
+        .item(&MenuItemBuilder::with_id("new_sqlite", "新增 SQLite 資料庫...").build(app)?)
         .separator()
         .item(
             &MenuItemBuilder::with_id("new_query", "新增查詢分頁")

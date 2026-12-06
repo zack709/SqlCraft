@@ -23,6 +23,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { WorkspaceTabs } from "./components/WorkspaceTabs";
 import { isTauriRuntime } from "./lib/tauri-api";
 import { t } from "./lib/i18n";
+import { hasSchemaHierarchy } from "./lib/sql-builder";
 import { useWorkbenchStore } from "./store/workbenchStore";
 import type { DbKind } from "./types/database";
 import { isMacOS } from "./utils/platform";
@@ -111,6 +112,16 @@ export default function App() {
           break;
         case "new_postgres":
           setDefaultModalKind("postgres");
+          setConnDropdownOpen(false);
+          store.openConnectionModal(null);
+          break;
+        case "new_mssql":
+          setDefaultModalKind("mssql");
+          setConnDropdownOpen(false);
+          store.openConnectionModal(null);
+          break;
+        case "new_sqlite":
+          setDefaultModalKind("sqlite");
           setConnDropdownOpen(false);
           store.openConnectionModal(null);
           break;
@@ -387,6 +398,20 @@ export default function App() {
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[#eff6ff]"
                 >
                   <span>{language === "en" ? "New PostgreSQL Site..." : "新增 PostgreSQL 連線..."}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewConnection("mssql")}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[#eff6ff]"
+                >
+                  <span>{language === "en" ? "New MS SQL Server Site..." : "新增 MS SQL Server 連線..."}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewConnection("sqlite")}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[#eff6ff]"
+                >
+                  <span>{language === "en" ? "New SQLite Database..." : "新增 SQLite 資料庫..."}</span>
                 </button>
                 <div className="my-1 border-t border-[#e2e8f0]" />
                 <button
@@ -781,6 +806,22 @@ export default function App() {
                   <DbEngineIcon kind="postgres" size={15} />
                   <span>PostgreSQL...</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => openNewConnection("mssql")}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[#eff6ff]"
+                >
+                  <DbEngineIcon kind="mssql" size={15} />
+                  <span>MS SQL Server...</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewConnection("sqlite")}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[#eff6ff]"
+                >
+                  <DbEngineIcon kind="sqlite" size={15} />
+                  <span>SQLite...</span>
+                </button>
               </div>
             )}
           </div>
@@ -839,7 +880,11 @@ export default function App() {
 
           <button
             type="button"
-            disabled={!selectedScope?.database || selectedProfile?.dbKind !== "postgres"}
+            disabled={
+              !selectedScope?.database ||
+              !selectedProfile ||
+              !hasSchemaHierarchy(selectedProfile.dbKind)
+            }
             onClick={() =>
               selectedScope &&
               void selectScope({ ...selectedScope, category: "sequences", objectName: null })

@@ -1,4 +1,4 @@
-export type DbKind = "mysql" | "mariadb" | "postgres";
+export type DbKind = "mysql" | "mariadb" | "postgres" | "mssql" | "sqlite";
 
 export type SslMode =
   | "disable"

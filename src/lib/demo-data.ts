@@ -763,6 +763,17 @@ export function getDemoDatabases(dbKind: DbKind): DatabaseInfo[] {
       { name: "app_staging", charset: "UTF8", collation: "en_US.utf8", owner: "postgres", sizeBytes: 8388608 },
     ];
   }
+  if (dbKind === "mssql") {
+    return [
+      { name: "master", charset: null, collation: "SQL_Latin1_General_CP1_CI_AS", owner: "sa", sizeBytes: 16777216 },
+      { name: "app_staging", charset: null, collation: "SQL_Latin1_General_CP1_CI_AS", owner: "sa", sizeBytes: 8388608 },
+    ];
+  }
+  if (dbKind === "sqlite") {
+    return [
+      { name: "main", charset: "UTF-8", collation: null, owner: null, sizeBytes: 524288 },
+    ];
+  }
   return [
     { name: "shop_prod", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", sizeBytes: 21889024 },
     { name: "analytics", charset: "utf8mb4", collation: "utf8mb4_unicode_ci", sizeBytes: 262144 },
@@ -770,6 +781,9 @@ export function getDemoDatabases(dbKind: DbKind): DatabaseInfo[] {
 }
 
 export function getDemoSchemas(dbKind: DbKind, database: string): SchemaInfo[] {
+  if (dbKind === "mssql") {
+    return [{ database, name: "dbo", owner: "dbo" }];
+  }
   if (dbKind !== "postgres") return [];
   const dbSchemas = DEMO_PG_TABLES[database];
   if (!dbSchemas) return [{ database, name: "public", owner: "postgres" }];
@@ -779,6 +793,12 @@ export function getDemoSchemas(dbKind: DbKind, database: string): SchemaInfo[] {
 function findDemoTables(dbKind: DbKind, database: string, schema?: string | null): DemoTableDef[] {
   if (dbKind === "postgres") {
     return DEMO_PG_TABLES[database]?.[schema || "public"] ?? [];
+  }
+  if (dbKind === "mssql") {
+    return DEMO_PG_TABLES["postgres"]?.["public"] ?? [];
+  }
+  if (dbKind === "sqlite") {
+    return DEMO_MYSQL_TABLES["shop_prod"] ?? [];
   }
   return DEMO_MYSQL_TABLES[database] ?? [];
 }
@@ -819,7 +839,8 @@ export function getDemoViews(dbKind: DbKind, database: string, schema?: string |
 }
 
 export function getDemoRoutines(dbKind: DbKind, database: string, schema?: string | null): RoutineInfo[] {
-  if (dbKind === "postgres") {
+  if (dbKind === "sqlite") return [];
+  if (dbKind === "postgres" || dbKind === "mssql") {
     if (database === "postgres" && (schema || "public") === "public") {
       return [
         {
@@ -852,7 +873,7 @@ export function getDemoRoutines(dbKind: DbKind, database: string, schema?: strin
 }
 
 export function getDemoSequences(dbKind: DbKind, database: string, schema?: string | null): SequenceInfo[] {
-  if (dbKind !== "postgres") return [];
+  if (dbKind !== "postgres" && dbKind !== "mssql") return [];
   if (database === "postgres" && (schema || "public") === "public") {
     return [
       {

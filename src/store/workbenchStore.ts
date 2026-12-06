@@ -12,8 +12,15 @@ import {
   upsertDemoTable,
 } from "../lib/demo-data";
 import {
+  buildAlterDatabaseSql,
+  buildCreateDatabaseSql,
+  buildCreateViewSql,
+  buildDropDatabaseSql,
   buildSelectPageSql,
+  defaultSchemaName,
+  escapeSqlLiteral,
   formatQualifiedTable,
+  hasSchemaHierarchy,
   quoteIdentifier,
   type FilterRule,
   type SortRule,
@@ -91,11 +98,45 @@ export type WorkspaceTab =
       schema?: string | null;
       tableName: string;
       isNew?: boolean;
+      hasUnsavedChanges?: boolean;
       columns: ColumnInfo[];
       indexes: IndexInfo[];
       foreignKeys: ForeignKeyInfo[];
       ddl: string;
       loading?: boolean;
+    }
+  | {
+      id: string;
+      kind: "view-design";
+      title: string;
+      closable: true;
+      profileId: string;
+      database: string;
+      schema?: string | null;
+      viewName: string;
+      isNew?: boolean;
+      hasUnsavedChanges?: boolean;
+      definitionSql: string;
+      previewResult?: QueryResultSet | null;
+      previewLoading?: boolean;
+      previewError?: string | null;
+    }
+  | {
+      id: string;
+      kind: "routine-design";
+      title: string;
+      closable: true;
+      profileId: string;
+      database: string;
+      schema?: string | null;
+      routineName: string;
+      routineType: "PROCEDURE" | "FUNCTION";
+      isNew?: boolean;
+      hasUnsavedChanges?: boolean;
+      definitionSql: string;
+      running?: boolean;
+      runResult?: QueryResultSet | null;
+      runError?: string | null;
     }
   | {
       id: string;
@@ -275,6 +316,7 @@ interface WorkbenchState {
     database: string,
     schema?: string | null
   ) => void;
+  setTableDesignDirty: (tabId: string, dirty: boolean) => void;
   applyTableDesignSql: (
     tabId: string,
     sql: string,
@@ -286,6 +328,51 @@ interface WorkbenchState {
       foreignKeys: ForeignKeyInfo[];
       ddl: string;
     }
+  ) => Promise<void>;
+  openNewViewDesignTab: (
+    profileId: string,
+    database: string,
+    schema?: string | null
+  ) => void;
+  updateViewDesignSql: (tabId: string, sql: string) => void;
+  saveViewDesignTab: (tabId: string, viewName: string) => Promise<void>;
+  previewViewDesignTab: (tabId: string) => Promise<void>;
+  openNewRoutineDesignTab: (
+    profileId: string,
+    database: string,
+    schema: string | null | undefined,
+    opts: {
+      routineName: string;
+      routineType: "PROCEDURE" | "FUNCTION";
+      definitionSql: string;
+    }
+  ) => void;
+  openRoutineDesignTab: (
+    profileId: string,
+    database: string,
+    schema: string | null | undefined,
+    routineName: string,
+    routineType: "PROCEDURE" | "FUNCTION",
+    autoRun?: boolean
+  ) => Promise<void>;
+  updateRoutineDesignSql: (tabId: string, sql: string) => void;
+  saveRoutineDesignTab: (tabId: string) => Promise<void>;
+  runRoutineDesignTab: (tabId: string) => Promise<void>;
+  cancelRoutineRun: (tabId: string) => Promise<void>;
+  dropRoutine: (
+    profileId: string,
+    database: string,
+    schema: string | null | undefined,
+    routineName: string,
+    routineType: "PROCEDURE" | "FUNCTION"
+  ) => Promise<void>;
+  renameRoutine: (
+    profileId: string,
+    database: string,
+    schema: string | null | undefined,
+    oldName: string,
+    newName: string,
+    routineType: "PROCEDURE" | "FUNCTION"
   ) => Promise<void>;
   openQueryTab: (
     profileId?: string | null,
@@ -308,6 +395,15 @@ interface WorkbenchState {
   saveQueryTab: (tabId: string, title: string) => Promise<SavedQuery | null>;
   deleteSavedQuery: (queryId: string) => Promise<void>;
 
+  createDatabase: (
+    profileId: string,
+    opts: { name: string; charset?: string; collation?: string; filePath?: string }
+  ) => Promise<void>;
+  alterDatabase: (
+    profileId: string,
+    opts: { name: string; newName?: string; charset?: string; collation?: string }
+  ) => Promise<void>;
+  dropDatabase: (profileId: string, dbName: string) => Promise<void>;
   dropTable: (
     profileId: string,
     database: string,
@@ -321,6 +417,13 @@ interface WorkbenchState {
     tableName: string
   ) => Promise<void>;
   renameTable: (
+    profileId: string,
+    database: string,
+    schema: string | null | undefined,
+    oldName: string,
+    newName: string
+  ) => Promise<void>;
+  renameView: (
     profileId: string,
     database: string,
     schema: string | null | undefined,
@@ -690,6 +793,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         selectedScope: null,
         tabs: [defaultObjTab],
         activeTabId: "objects",
+        connectionModalOpen: true,
+        editingProfile: null,
         statusMessage: tr(
           lang,
           "Closed site tab — open Site Manager to connect to a database",
@@ -728,11 +833,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       statusMessage: tr(get().language, `Opened database: ${dbName}`, `已開啟資料庫：${dbName}`),
     }));
 
-    if (profile.dbKind === "postgres") {
+    if (hasSchemaHierarchy(profile.dbKind)) {
       await get().loadSchemas(profileId, dbName);
       const schemas = get().schemasByDb[dbKey] ?? [];
+      const fallbackSchema = defaultSchemaName(profile.dbKind) ?? "public";
       const targetSchema =
-        schemas.find((s) => s.name === "public")?.name ?? schemas[0]?.name ?? "public";
+        schemas.find((s) => s.name === fallbackSchema)?.name ??
+        schemas[0]?.name ??
+        fallbackSchema;
       const sKey = makeScopeKey(profileId, dbName, targetSchema);
       set((s) => ({
         expandedNodes: { ...s.expandedNodes, [`schema:${sKey}`]: true },
@@ -1164,7 +1272,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   loadSchemas: async (profileId, database) => {
     const profile = get().getProfileById(profileId);
-    if (!profile || profile.dbKind !== "postgres") return;
+    if (!profile || !hasSchemaHierarchy(profile.dbKind)) return;
     const isDemo = get().connectionStates[profileId] === "demo";
     const dbKey = makeDbKey(profileId, database);
     const nodeKey = `db:${dbKey}`;
@@ -1204,7 +1312,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           tauriApi.listTables(profileId, database, schema),
           tauriApi.listViews(profileId, database, schema),
           tauriApi.listRoutines(profileId, database, schema),
-          profile.dbKind === "postgres"
+          hasSchemaHierarchy(profile.dbKind)
             ? tauriApi.listSequences(profileId, database, schema)
             : Promise.resolve([]),
         ]);
@@ -1525,10 +1633,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
           : tauriApi.listColumns(tab.profileId, tab.database, tab.schema, tab.tableName),
       ]);
 
+      const normalizedResult: QueryResultSet =
+        result.columns.length === 0 && tableColumns.length > 0
+          ? {
+              ...result,
+              columns: tableColumns.map((c) => ({
+                name: c.name,
+                dataType: c.columnType || c.dataType,
+              })),
+            }
+          : result;
+
       set((state) => ({
         tabs: state.tabs.map((t) =>
           t.id === tabId && t.kind === "table-data"
-            ? { ...t, loading: false, result, tableColumns }
+            ? { ...t, loading: false, result: normalizedResult, tableColumns }
             : t
         ),
         statusMessage: tr(
@@ -1582,8 +1701,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
 
     const batchSql =
-      profile.dbKind === "postgres"
+      profile.dbKind === "postgres" || profile.dbKind === "sqlite"
         ? `BEGIN;\n${statements.join("\n")}\nCOMMIT;`
+        : profile.dbKind === "mssql"
+        ? `BEGIN TRANSACTION;\n${statements.join("\n")}\nCOMMIT TRANSACTION;`
         : `START TRANSACTION;\n${statements.join("\n")}\nCOMMIT;`;
 
     const res = await tauriApi.executeBatch(
@@ -1594,8 +1715,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     );
     const failed = res.statements.find((s) => !s.success);
     if (failed) {
+      const rollbackSql =
+        profile.dbKind === "mssql" ? "ROLLBACK TRANSACTION;" : "ROLLBACK;";
       await tauriApi
-        .executeQuery(tab.profileId, tab.database, tab.schema, "ROLLBACK;")
+        .executeQuery(tab.profileId, tab.database, tab.schema, rollbackSql)
         .catch(() => undefined);
       const errMsg =
         failed.error ??
@@ -1740,6 +1863,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }));
   },
 
+  setTableDesignDirty: (tabId, dirty) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "table-design"
+          ? { ...t, hasUnsavedChanges: dirty }
+          : t
+      ),
+    }));
+  },
+
   applyTableDesignSql: async (tabId, sql, targetTableName, isNew, demoTableMeta) => {
     const tab = get().tabs.find((t) => t.id === tabId);
     if (!tab || tab.kind !== "table-design") return;
@@ -1845,6 +1978,606 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         `${isNew ? "建立" : "更新"}資料表 ${targetTableName}`
       ),
       latencyMs: res.totalExecutionMs,
+    });
+  },
+
+  openNewViewDesignTab: (profileId, database, schema = null) => {
+    const tabId = `view-new::${Date.now()}`;
+    const lang = get().language;
+    const title =
+      lang === "en"
+        ? `Untitled @${database} - View`
+        : `未命名 @${database} - 檢視`;
+    set((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: tabId,
+          kind: "view-design",
+          title,
+          closable: true,
+          profileId,
+          database,
+          schema: schema ?? null,
+          viewName: "",
+          isNew: true,
+          hasUnsavedChanges: false,
+          definitionSql: "",
+          previewResult: null,
+          previewLoading: false,
+          previewError: null,
+        },
+      ],
+      activeTabId: tabId,
+    }));
+  },
+
+  updateViewDesignSql: (tabId, sql) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "view-design" && t.definitionSql !== sql
+          ? { ...t, definitionSql: sql, hasUnsavedChanges: true }
+          : t
+      ),
+    }));
+  },
+
+  saveViewDesignTab: async (tabId, viewName) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.kind !== "view-design") return;
+    const profile = get().getProfileById(tab.profileId);
+    if (!profile) return;
+
+    const trimmedName = viewName.trim();
+    const sql = buildCreateViewSql({
+      kind: profile.dbKind,
+      database: tab.database,
+      schema: tab.schema,
+      viewName: trimmedName,
+      selectSql: tab.definitionSql,
+      replace: !tab.isNew,
+    });
+    if (!sql) {
+      throw new Error(
+        tr(
+          get().language,
+          "View name and SELECT SQL are required",
+          "請輸入檢視名稱與 SELECT 語句"
+        )
+      );
+    }
+
+    const isDemo = get().connectionStates[tab.profileId] === "demo";
+    if (!isDemo) {
+      if (!tab.isNew && profile.dbKind === "sqlite") {
+        const res = await tauriApi.executeBatch(
+          tab.profileId,
+          tab.database,
+          tab.schema,
+          sql
+        );
+        const failed = res.statements.find((s) => !s.success);
+        if (failed) {
+          throw new Error(failed.error ?? "Failed to save view");
+        }
+      } else {
+        await tauriApi.executeQuery(
+          tab.profileId,
+          tab.database,
+          tab.schema,
+          sql
+        );
+      }
+    }
+
+    await get().loadScopeObjects(tab.profileId, tab.database, tab.schema);
+    const lang = get().language;
+    const nextTitle =
+      lang === "en"
+        ? `${trimmedName} @${tab.database} - View`
+        : `${trimmedName} @${tab.database} - 檢視`;
+
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "view-design"
+          ? {
+              ...t,
+              viewName: trimmedName,
+              title: nextTitle,
+              isNew: false,
+              hasUnsavedChanges: false,
+            }
+          : t
+      ),
+      statusMessage: tr(
+        lang,
+        `Saved view: ${trimmedName}`,
+        `已儲存檢視：${trimmedName}`
+      ),
+    }));
+    get().appendLog({
+      level: "success",
+      profileName: profile.name,
+      message: tr(
+        lang,
+        `${tab.isNew ? "Created" : "Updated"} view ${trimmedName}`,
+        `${tab.isNew ? "建立" : "更新"}檢視 ${trimmedName}`
+      ),
+    });
+  },
+
+  previewViewDesignTab: async (tabId) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.kind !== "view-design") return;
+    const profile = get().getProfileById(tab.profileId);
+    if (!profile) return;
+
+    const sql = tab.definitionSql.trim();
+    if (!sql) return;
+
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "view-design"
+          ? { ...t, previewLoading: true, previewError: null }
+          : t
+      ),
+    }));
+
+    const isDemo = get().connectionStates[tab.profileId] === "demo";
+    try {
+      if (isDemo) {
+        const demoRes: QueryResultSet = {
+          columns: [{ name: "preview", dataType: "TEXT" }],
+          rows: [[tr(get().language, "Demo mode view preview", "Demo 模式檢視預覽")]],
+          affectedRows: 0,
+          executionMs: 2,
+          truncated: false,
+          warning: null,
+        };
+        set((state) => ({
+          tabs: state.tabs.map((t) =>
+            t.id === tabId && t.kind === "view-design"
+              ? { ...t, previewLoading: false, previewResult: demoRes, previewError: null }
+              : t
+          ),
+        }));
+        return;
+      }
+
+      const res = await tauriApi.executeQuery(
+        tab.profileId,
+        tab.database,
+        tab.schema,
+        sql
+      );
+      set((state) => ({
+        tabs: state.tabs.map((t) =>
+          t.id === tabId && t.kind === "view-design"
+            ? { ...t, previewLoading: false, previewResult: res, previewError: null }
+            : t
+        ),
+        lastLatencyMs: res.executionMs,
+      }));
+    } catch (err) {
+      set((state) => ({
+        tabs: state.tabs.map((t) =>
+          t.id === tabId && t.kind === "view-design"
+            ? { ...t, previewLoading: false, previewError: String(err) }
+            : t
+        ),
+      }));
+    }
+  },
+
+  openNewRoutineDesignTab: (profileId, database, schema = null, opts) => {
+    const tabId = `routine-new::${Date.now()}`;
+    const lang = get().language;
+    const typeLabel =
+      opts.routineType === "FUNCTION"
+        ? tr(lang, "Function", "函式")
+        : tr(lang, "Procedure", "程序");
+    const displayName = opts.routineName.trim() || tr(lang, "Untitled", "未命名");
+    const title = `${displayName} @${database} - ${typeLabel}`;
+
+    set((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: tabId,
+          kind: "routine-design",
+          title,
+          closable: true,
+          profileId,
+          database,
+          schema: schema ?? null,
+          routineName: opts.routineName.trim(),
+          routineType: opts.routineType,
+          isNew: true,
+          hasUnsavedChanges: true,
+          definitionSql: opts.definitionSql,
+          running: false,
+          runResult: null,
+          runError: null,
+        },
+      ],
+      activeTabId: tabId,
+    }));
+  },
+
+  openRoutineDesignTab: async (
+    profileId,
+    database,
+    schema = null,
+    routineName,
+    routineType,
+    autoRun = false
+  ) => {
+    const tabId = `routine::${profileId}::${database}::${schema || ""}::${routineType}::${routineName}`;
+    const existing = get().tabs.find((t) => t.id === tabId);
+    if (existing) {
+      set({ activeTabId: tabId });
+      if (autoRun) {
+        await get().runRoutineDesignTab(tabId);
+      }
+      return;
+    }
+
+    const lang = get().language;
+    const typeLabel =
+      routineType === "FUNCTION"
+        ? tr(lang, "Function", "函式")
+        : tr(lang, "Procedure", "程序");
+    const title = `${routineName} @${database} - ${typeLabel}`;
+
+    const isDemo = get().connectionStates[profileId] === "demo";
+    let ddl = "";
+    if (isDemo) {
+      ddl =
+        routineType === "FUNCTION"
+          ? `CREATE DEFINER = CURRENT_USER FUNCTION \`${routineName}\`()\nRETURNS int\nBEGIN\n  RETURN 0;\nEND;`
+          : `CREATE DEFINER = CURRENT_USER PROCEDURE \`${routineName}\`()\nBEGIN\n  SELECT 1;\nEND;`;
+    } else {
+      try {
+        ddl = await tauriApi.getObjectDdl(
+          profileId,
+          database,
+          schema,
+          routineType,
+          routineName
+        );
+      } catch (err) {
+        ddl = `-- Failed to load DDL: ${String(err)}`;
+      }
+    }
+
+    set((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: tabId,
+          kind: "routine-design",
+          title,
+          closable: true,
+          profileId,
+          database,
+          schema: schema ?? null,
+          routineName,
+          routineType,
+          isNew: false,
+          hasUnsavedChanges: false,
+          definitionSql: ddl,
+          running: false,
+          runResult: null,
+          runError: null,
+        },
+      ],
+      activeTabId: tabId,
+    }));
+
+    if (autoRun) {
+      await get().runRoutineDesignTab(tabId);
+    }
+  },
+
+  updateRoutineDesignSql: (tabId, sql) => {
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "routine-design" && t.definitionSql !== sql
+          ? { ...t, definitionSql: sql, hasUnsavedChanges: true }
+          : t
+      ),
+    }));
+  },
+
+  saveRoutineDesignTab: async (tabId) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.kind !== "routine-design") return;
+    const profile = get().getProfileById(tab.profileId);
+    if (!profile) return;
+
+    const sql = tab.definitionSql.trim();
+    if (!sql) return;
+
+    // Extract routine name from CREATE ... PROCEDURE/FUNCTION <name>
+    const match = sql.match(
+      /\b(?:PROCEDURE|FUNCTION)\s+(?:(?:`[^`]+`|"[^"]+"|\[[^\]]+\]|\w+)\.)?(?:`([^`]+)`|"([^"]+)"|\[([^\]]+)\]|([A-Za-z_]\w*))/i
+    );
+    const parsedName =
+      match?.[1] || match?.[2] || match?.[3] || match?.[4] || tab.routineName || "routine";
+    const parsedType: "PROCEDURE" | "FUNCTION" = /\bCREATE\b[\s\S]*?\bFUNCTION\b/i.test(sql)
+      ? "FUNCTION"
+      : "PROCEDURE";
+
+    const isDemo = get().connectionStates[tab.profileId] === "demo";
+    if (!isDemo) {
+      if (
+        !tab.isNew &&
+        (profile.dbKind === "mysql" || profile.dbKind === "mariadb")
+      ) {
+        const dropTarget = formatQualifiedTable(
+          profile.dbKind,
+          tab.database,
+          tab.schema,
+          parsedName
+        );
+        await tauriApi.executeQuery(
+          tab.profileId,
+          tab.database,
+          tab.schema,
+          `DROP ${parsedType} IF EXISTS ${dropTarget}`
+        );
+      }
+      await tauriApi.executeQuery(tab.profileId, tab.database, tab.schema, sql);
+    }
+
+    await get().loadScopeObjects(tab.profileId, tab.database, tab.schema);
+    const lang = get().language;
+    const typeLabel =
+      parsedType === "FUNCTION"
+        ? tr(lang, "Function", "函式")
+        : tr(lang, "Procedure", "程序");
+    const nextTitle = `${parsedName} @${tab.database} - ${typeLabel}`;
+
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "routine-design"
+          ? {
+              ...t,
+              routineName: parsedName,
+              routineType: parsedType,
+              title: nextTitle,
+              isNew: false,
+              hasUnsavedChanges: false,
+            }
+          : t
+      ),
+      statusMessage: tr(
+        lang,
+        `Saved ${parsedType.toLowerCase()}: ${parsedName}`,
+        `已儲存${typeLabel}：${parsedName}`
+      ),
+    }));
+    get().appendLog({
+      level: "success",
+      profileName: profile.name,
+      message: tr(
+        lang,
+        `Saved ${parsedType.toLowerCase()} ${parsedName}`,
+        `已儲存${typeLabel} ${parsedName}`
+      ),
+    });
+  },
+
+  runRoutineDesignTab: async (tabId) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.kind !== "routine-design" || !tab.routineName) return;
+    const profile = get().getProfileById(tab.profileId);
+    if (!profile) return;
+
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "routine-design"
+          ? { ...t, running: true, runError: null }
+          : t
+      ),
+    }));
+
+    const target = formatQualifiedTable(
+      profile.dbKind,
+      tab.database,
+      tab.schema,
+      tab.routineName
+    );
+    const execSql =
+      tab.routineType === "FUNCTION"
+        ? `SELECT ${target}()`
+        : profile.dbKind === "mssql"
+        ? `EXEC ${target}`
+        : `CALL ${target}()`;
+
+    const isDemo = get().connectionStates[tab.profileId] === "demo";
+    try {
+      if (isDemo) {
+        const demoRes: QueryResultSet = {
+          columns: [],
+          rows: [],
+          affectedRows: 0,
+          executionMs: 2,
+          truncated: false,
+          warning: null,
+        };
+        set((state) => ({
+          tabs: state.tabs.map((t) =>
+            t.id === tabId && t.kind === "routine-design"
+              ? { ...t, running: false, runResult: demoRes, runError: null }
+              : t
+          ),
+        }));
+        return;
+      }
+
+      const res = await tauriApi.executeQuery(
+        tab.profileId,
+        tab.database,
+        tab.schema,
+        execSql,
+        `routine-${tabId}`
+      );
+      set((state) => ({
+        tabs: state.tabs.map((t) =>
+          t.id === tabId && t.kind === "routine-design"
+            ? { ...t, running: false, runResult: res, runError: null }
+            : t
+        ),
+        lastLatencyMs: res.executionMs,
+      }));
+    } catch (err) {
+      set((state) => ({
+        tabs: state.tabs.map((t) =>
+          t.id === tabId && t.kind === "routine-design"
+            ? { ...t, running: false, runError: String(err) }
+            : t
+        ),
+      }));
+    }
+  },
+
+  cancelRoutineRun: async (tabId) => {
+    await tauriApi.cancelQuery(`routine-${tabId}`);
+    set((state) => ({
+      tabs: state.tabs.map((t) =>
+        t.id === tabId && t.kind === "routine-design"
+          ? { ...t, running: false }
+          : t
+      ),
+    }));
+  },
+
+  dropRoutine: async (profileId, database, schema, routineName, routineType) => {
+    const profile = get().getProfileById(profileId);
+    if (!profile) return;
+    const isDemo = get().connectionStates[profileId] === "demo";
+    const key = makeScopeKey(profileId, database, schema);
+
+    if (isDemo) {
+      set((s) => ({
+        routinesByScope: {
+          ...s.routinesByScope,
+          [key]: (s.routinesByScope[key] ?? []).filter((r) => r.name !== routineName),
+        },
+      }));
+      return;
+    }
+
+    const target = formatQualifiedTable(profile.dbKind, database, schema, routineName);
+    await tauriApi.executeQuery(
+      profileId,
+      database,
+      schema,
+      `DROP ${routineType} ${target}`
+    );
+    await get().loadScopeObjects(profileId, database, schema);
+    get().appendLog({
+      level: "warn",
+      profileName: profile.name,
+      message: tr(
+        get().language,
+        `Dropped ${routineType.toLowerCase()} ${routineName}`,
+        `已刪除${routineType === "FUNCTION" ? "函式" : "程序"} ${routineName}`
+      ),
+    });
+  },
+
+  renameRoutine: async (
+    profileId,
+    database,
+    schema,
+    oldName,
+    newName,
+    routineType
+  ) => {
+    const profile = get().getProfileById(profileId);
+    const trimmed = newName.trim();
+    if (!profile || !trimmed || trimmed === oldName) return;
+
+    const isDemo = get().connectionStates[profileId] === "demo";
+    const key = makeScopeKey(profileId, database, schema);
+
+    if (isDemo) {
+      set((s) => ({
+        routinesByScope: {
+          ...s.routinesByScope,
+          [key]: (s.routinesByScope[key] ?? []).map((r) =>
+            r.name === oldName ? { ...r, name: trimmed } : r
+          ),
+        },
+      }));
+      return;
+    }
+
+    if (profile.dbKind === "postgres") {
+      const oldTarget = formatQualifiedTable(profile.dbKind, database, schema, oldName);
+      const qNew = quoteIdentifier(profile.dbKind, trimmed);
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `ALTER ${routineType} ${oldTarget} RENAME TO ${qNew}`
+      );
+    } else if (profile.dbKind === "mssql") {
+      const sc = schema || "dbo";
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `EXEC sp_rename ${escapeSqlLiteral(`${sc}.${oldName}`, "mssql")}, ${escapeSqlLiteral(trimmed, "mssql")}`
+      );
+    } else {
+      // MySQL / MariaDB: recreate with new name, then drop old
+      const ddl = await tauriApi.getObjectDdl(
+        profileId,
+        database,
+        schema,
+        routineType,
+        oldName
+      );
+      const escapedOld = oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const namePattern = new RegExp(
+        `(\\b(?:PROCEDURE|FUNCTION)\\s+(?:(?:\`[^\`]+\`|\\w+)\\.)?)(?:\`${escapedOld}\`|\\b${escapedOld}\\b)`,
+        "i"
+      );
+      if (!namePattern.test(ddl)) {
+        throw new Error(
+          tr(
+            get().language,
+            `Unable to locate routine name "${oldName}" in DDL`,
+            `無法在 DDL 中定位常式名稱「${oldName}」`
+          )
+        );
+      }
+      const nextDdl = ddl.replace(
+        namePattern,
+        `$1${quoteIdentifier(profile.dbKind, trimmed)}`
+      );
+      await tauriApi.executeQuery(profileId, database, schema, nextDdl);
+      const oldTarget = formatQualifiedTable(profile.dbKind, database, schema, oldName);
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `DROP ${routineType} IF EXISTS ${oldTarget}`
+      );
+    }
+
+    await get().loadScopeObjects(profileId, database, schema);
+    get().appendLog({
+      level: "info",
+      profileName: profile.name,
+      message: tr(
+        get().language,
+        `Renamed ${routineType.toLowerCase()} ${oldName} -> ${trimmed}`,
+        `已重新命名${routineType === "FUNCTION" ? "函式" : "程序"} ${oldName} -> ${trimmed}`
+      ),
     });
   },
 
@@ -1965,8 +2698,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
               truncated: false,
               warning: tr(
                 get().language,
-                "Offline DEMO mode — connect a real MySQL/MariaDB/PostgreSQL server for live execution.",
-                "目前為離線 DEMO 模式，實際資料庫執行請連接真實 MySQL/MariaDB/PostgreSQL。"
+                "Offline DEMO mode — connect a real MySQL/MariaDB/PostgreSQL/MSSQL/SQLite database for live execution.",
+                "目前為離線 DEMO 模式，實際資料庫執行請連接真實 MySQL/MariaDB/PostgreSQL/MSSQL/SQLite。"
               ),
             },
           },
@@ -2067,7 +2800,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
             executionMs: 2,
             error: null,
             resultSet:
-              kind === "postgres"
+              kind === "postgres" || kind === "mssql" || kind === "sqlite"
                 ? {
                     columns: [{ name: "QUERY PLAN", dataType: "text" }],
                     rows: [
@@ -2196,6 +2929,184 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     });
   },
 
+  createDatabase: async (profileId, opts) => {
+    const profile = get().getProfileById(profileId);
+    if (!profile) return;
+    const name = opts.name.trim();
+    if (!name) {
+      throw new Error(
+        tr(get().language, "Database name is required", "請輸入資料庫名稱")
+      );
+    }
+    const isDemo = get().connectionStates[profileId] === "demo";
+
+    if (isDemo) {
+      set((s) => {
+        const existing = s.databasesByProfile[profileId] ?? [];
+        if (existing.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
+          return s;
+        }
+        return {
+          databasesByProfile: {
+            ...s.databasesByProfile,
+            [profileId]: [
+              ...existing,
+              {
+                name,
+                charset: opts.charset || null,
+                collation: opts.collation || null,
+                owner: null,
+                sizeBytes: null,
+              },
+            ].sort((a, b) => a.name.localeCompare(b.name)),
+          },
+        };
+      });
+      get().appendLog({
+        level: "success",
+        profileName: profile.name,
+        message: tr(
+          get().language,
+          `[DEMO] Created database ${name}`,
+          `[DEMO] 已建立資料庫 ${name}`
+        ),
+      });
+      return;
+    }
+
+    const sql = buildCreateDatabaseSql({
+      kind: profile.dbKind,
+      name,
+      charset: opts.charset,
+      collation: opts.collation,
+      filePath: opts.filePath,
+    });
+    await tauriApi.executeQuery(profileId, null, null, sql);
+    await get().loadDatabases(profileId);
+    get().appendLog({
+      level: "success",
+      profileName: profile.name,
+      message: tr(
+        get().language,
+        `Created database ${name}`,
+        `已建立資料庫 ${name}`
+      ),
+    });
+  },
+
+  alterDatabase: async (profileId, opts) => {
+    const profile = get().getProfileById(profileId);
+    if (!profile) return;
+    const sql = buildAlterDatabaseSql({
+      kind: profile.dbKind,
+      name: opts.name,
+      newName: opts.newName,
+      charset: opts.charset,
+      collation: opts.collation,
+    });
+    if (!sql) return;
+
+    const isDemo = get().connectionStates[profileId] === "demo";
+    const nextName = opts.newName?.trim() || opts.name;
+
+    if (isDemo) {
+      set((s) => ({
+        databasesByProfile: {
+          ...s.databasesByProfile,
+          [profileId]: (s.databasesByProfile[profileId] ?? []).map((d) =>
+            d.name === opts.name
+              ? {
+                  ...d,
+                  name: nextName,
+                  charset: opts.charset ?? d.charset,
+                  collation: opts.collation ?? d.collation,
+                }
+              : d
+          ),
+        },
+      }));
+      get().appendLog({
+        level: "success",
+        profileName: profile.name,
+        message: tr(
+          get().language,
+          `[DEMO] Updated database ${nextName}`,
+          `[DEMO] 已更新資料庫 ${nextName}`
+        ),
+      });
+      return;
+    }
+
+    await tauriApi.executeBatch(profileId, null, null, sql);
+    if (nextName !== opts.name) {
+      get().closeDatabase(profileId, opts.name);
+    }
+    await get().loadDatabases(profileId);
+    get().appendLog({
+      level: "success",
+      profileName: profile.name,
+      message: tr(
+        get().language,
+        `Updated database ${nextName}`,
+        `已更新資料庫 ${nextName}`
+      ),
+    });
+  },
+
+  dropDatabase: async (profileId, dbName) => {
+    const profile = get().getProfileById(profileId);
+    if (!profile) return;
+    const isDemo = get().connectionStates[profileId] === "demo";
+
+    get().closeDatabase(profileId, dbName);
+
+    if (isDemo) {
+      set((s) => ({
+        databasesByProfile: {
+          ...s.databasesByProfile,
+          [profileId]: (s.databasesByProfile[profileId] ?? []).filter(
+            (d) => d.name !== dbName
+          ),
+        },
+        selectedScope:
+          s.selectedScope?.profileId === profileId &&
+          s.selectedScope?.database === dbName
+            ? null
+            : s.selectedScope,
+      }));
+      get().appendLog({
+        level: "warn",
+        profileName: profile.name,
+        message: tr(
+          get().language,
+          `[DEMO] Dropped database ${dbName}`,
+          `[DEMO] 已刪除資料庫 ${dbName}`
+        ),
+      });
+      return;
+    }
+
+    const sql = buildDropDatabaseSql(profile.dbKind, dbName);
+    await tauriApi.executeQuery(profileId, null, null, sql);
+    set((s) => ({
+      selectedScope:
+        s.selectedScope?.profileId === profileId &&
+        s.selectedScope?.database === dbName
+          ? null
+          : s.selectedScope,
+    }));
+    await get().loadDatabases(profileId);
+    get().appendLog({
+      level: "warn",
+      profileName: profile.name,
+      message: tr(
+        get().language,
+        `Dropped database ${dbName}`,
+        `已刪除資料庫 ${dbName}`
+      ),
+    });
+  },
+
   dropTable: async (profileId, database, schema, tableName) => {
     const profile = get().getProfileById(profileId);
     if (!profile) return;
@@ -2243,7 +3154,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
 
     const target = formatQualifiedTable(profile.dbKind, database, schema, tableName);
-    await tauriApi.executeQuery(profileId, database, schema, `TRUNCATE TABLE ${target}`);
+    const truncateSql =
+      profile.dbKind === "sqlite" ? `DELETE FROM ${target}` : `TRUNCATE TABLE ${target}`;
+    await tauriApi.executeQuery(profileId, database, schema, truncateSql);
     await get().loadScopeObjects(profileId, database, schema);
     get().appendLog({
       level: "warn",
@@ -2281,8 +3194,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
 
     const sql =
-      profile.dbKind === "postgres"
+      profile.dbKind === "postgres" || profile.dbKind === "sqlite"
         ? `ALTER TABLE ${formatQualifiedTable(profile.dbKind, database, schema, oldName)} RENAME TO ${quoteIdentifier(profile.dbKind, trimmed)}`
+        : profile.dbKind === "mssql"
+        ? `EXEC sp_rename ${escapeSqlLiteral(`${schema || "dbo"}.${oldName}`, "mssql")}, ${escapeSqlLiteral(trimmed, "mssql")}`
         : `RENAME TABLE ${formatQualifiedTable(profile.dbKind, database, schema, oldName)} TO ${formatQualifiedTable(profile.dbKind, database, schema, trimmed)}`;
 
     await tauriApi.executeQuery(profileId, database, schema, sql);
@@ -2291,6 +3206,93 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       level: "info",
       profileName: profile.name,
       message: tr(get().language, `Renamed ${oldName} -> ${trimmed}`, `已重新命名 ${oldName} -> ${trimmed}`),
+    });
+  },
+
+  renameView: async (profileId, database, schema, oldName, newName) => {
+    const profile = get().getProfileById(profileId);
+    const trimmed = newName.trim();
+    if (!profile || !trimmed || trimmed === oldName) return;
+
+    const isDemo = get().connectionStates[profileId] === "demo";
+    const key = makeScopeKey(profileId, database, schema);
+
+    if (isDemo) {
+      set((s) => ({
+        viewsByScope: {
+          ...s.viewsByScope,
+          [key]: (s.viewsByScope[key] ?? []).map((v) =>
+            v.name === oldName ? { ...v, name: trimmed } : v
+          ),
+        },
+      }));
+      return;
+    }
+
+    if (profile.dbKind === "postgres") {
+      const oldTarget = formatQualifiedTable(profile.dbKind, database, schema, oldName);
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `ALTER VIEW ${oldTarget} RENAME TO ${quoteIdentifier(profile.dbKind, trimmed)}`
+      );
+    } else if (profile.dbKind === "mssql") {
+      const sc = schema || "dbo";
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `EXEC sp_rename ${escapeSqlLiteral(`${sc}.${oldName}`, "mssql")}, ${escapeSqlLiteral(trimmed, "mssql")}`
+      );
+    } else if (profile.dbKind === "sqlite") {
+      const ddl = await tauriApi.getObjectDdl(profileId, database, schema, "VIEW", oldName);
+      const escapedOld = oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const namePattern = new RegExp(
+        `(\\bVIEW\\s+(?:(?:"[^"]+"|\`[^\`]+\`|\\w+)\\.)?)(?:"${escapedOld}"|\`${escapedOld}\`|\\b${escapedOld}\\b)`,
+        "i"
+      );
+      if (!namePattern.test(ddl)) {
+        throw new Error(
+          tr(
+            get().language,
+            `Unable to locate view name "${oldName}" in DDL`,
+            `無法在 DDL 中定位檢視名稱「${oldName}」`
+          )
+        );
+      }
+      const nextDdl = ddl.replace(
+        namePattern,
+        `$1${quoteIdentifier(profile.dbKind, trimmed)}`
+      );
+      await tauriApi.executeQuery(profileId, database, schema, nextDdl);
+      const oldTarget = formatQualifiedTable(profile.dbKind, database, schema, oldName);
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `DROP VIEW IF EXISTS ${oldTarget}`
+      );
+    } else {
+      const oldTarget = formatQualifiedTable(profile.dbKind, database, schema, oldName);
+      const newTarget = formatQualifiedTable(profile.dbKind, database, schema, trimmed);
+      await tauriApi.executeQuery(
+        profileId,
+        database,
+        schema,
+        `RENAME TABLE ${oldTarget} TO ${newTarget}`
+      );
+    }
+
+    await get().loadScopeObjects(profileId, database, schema);
+    get().appendLog({
+      level: "info",
+      profileName: profile.name,
+      message: tr(
+        get().language,
+        `Renamed view ${oldName} -> ${trimmed}`,
+        `已重新命名檢視 ${oldName} -> ${trimmed}`
+      ),
     });
   },
 

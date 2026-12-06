@@ -25,11 +25,13 @@ interface MonacoSqlEditorProps {
   tables: SchemaCompletionTable[];
   views: string[];
   routines: string[];
+  wordWrap?: boolean;
   onChange: (value: string) => void;
   onRunAll: () => void;
   onRunSelection: (selectedText: string, cursorOffset: number) => void;
   onFormat: () => void;
   onSelectionChange?: (selectedText: string, cursorOffset: number) => void;
+  onEditorReady?: (editor: monaco.editor.IStandaloneCodeEditor | null) => void;
 }
 
 const COMMON_SQL_KEYWORDS = [
@@ -57,8 +59,10 @@ const COMMON_SQL_KEYWORDS = [
   "EXPLAIN",
 ];
 
-function dialectToLanguageId(kind: DbKind): "mysql" | "pgsql" {
-  return kind === "postgres" ? "pgsql" : "mysql";
+function dialectToLanguageId(kind: DbKind): "mysql" | "pgsql" | "sql" {
+  if (kind === "postgres") return "pgsql";
+  if (kind === "mssql" || kind === "sqlite") return "sql";
+  return "mysql";
 }
 
 export function MonacoSqlEditor({
@@ -67,14 +71,17 @@ export function MonacoSqlEditor({
   tables,
   views,
   routines,
+  wordWrap = true,
   onChange,
   onRunAll,
   onRunSelection,
   onFormat,
   onSelectionChange,
+  onEditorReady,
 }: MonacoSqlEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const isSyncingExternalValueRef = useRef(false);
   const { theme, editorFontSize } = useWorkbenchStore();
   const latestPropsRef = useRef({
     tables,
@@ -113,14 +120,16 @@ export function MonacoSqlEditor({
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       lineNumbersMinChars: 3,
       scrollBeyondLastLine: false,
-      wordWrap: "on",
+      wordWrap: wordWrap ? "on" : "off",
       tabSize: 2,
       suggestOnTriggerCharacters: true,
     });
 
     editorRef.current = editor;
+    onEditorReady?.(editor);
 
     const changeSub = editor.onDidChangeModelContent(() => {
+      if (isSyncingExternalValueRef.current) return;
       latestPropsRef.current.onChange(editor.getValue());
     });
 
@@ -155,17 +164,27 @@ export function MonacoSqlEditor({
     return () => {
       changeSub.dispose();
       selectionSub.dispose();
+      onEditorReady?.(null);
       editor.dispose();
       editorRef.current = null;
     };
   }, []);
 
-  // Sync external value changes (e.g. Format SQL button)
+  useEffect(() => {
+    editorRef.current?.updateOptions({ wordWrap: wordWrap ? "on" : "off" });
+  }, [wordWrap]);
+
+  // Sync external value changes (e.g. Format SQL button or tab switch)
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
     if (editor.getValue() !== value) {
-      editor.setValue(value);
+      isSyncingExternalValueRef.current = true;
+      try {
+        editor.setValue(value);
+      } finally {
+        isSyncingExternalValueRef.current = false;
+      }
     }
   }, [value]);
 

@@ -187,16 +187,36 @@ export function parseSitesFromYaml(yamlText: string): SqlCraftYamlBundle {
         ? "mariadb"
         : rawKind === "postgres" || rawKind === "postgresql"
         ? "postgres"
+        : rawKind === "mssql" || rawKind === "sqlserver" || rawKind === "sql_server"
+        ? "mssql"
+        : rawKind === "sqlite" || rawKind === "sqlite3"
+        ? "sqlite"
         : "mysql";
-    const defaultPort = dbKind === "postgres" ? 5432 : 3306;
-    const port = Number(item.port || item.portNumber) || defaultPort;
+    const defaultPort =
+      dbKind === "postgres"
+        ? 5432
+        : dbKind === "mssql"
+        ? 1433
+        : dbKind === "sqlite"
+        ? 0
+        : 3306;
+    const port =
+      dbKind === "sqlite" ? 0 : Number(item.port || item.portNumber) || defaultPort;
     const folder = (item.folder || item.groupName || "").trim().replace(/^\/+|\/+$/g, "") || null;
     if (folder && !folders.includes(folder)) {
       folders.push(folder);
     }
-    const host = item.host || item.hostName || "127.0.0.1";
-    const username = item.username || item.userName || (dbKind === "postgres" ? "postgres" : "root");
-    const name = item.name || `${username}@${host}`;
+    const host = item.host || item.hostName || (dbKind === "sqlite" ? ":memory:" : "127.0.0.1");
+    const defaultUser =
+      dbKind === "postgres"
+        ? "postgres"
+        : dbKind === "mssql"
+        ? "sa"
+        : dbKind === "sqlite"
+        ? ""
+        : "root";
+    const username = item.username || item.userName || defaultUser;
+    const name = item.name || (dbKind === "sqlite" ? host : `${username}@${host}`);
 
     return {
       id: item.id || `site-${Date.now()}-${idx}`,
@@ -211,8 +231,20 @@ export function parseSitesFromYaml(yamlText: string): SqlCraftYamlBundle {
       savePassword: false,
       color:
         item.color ||
-        (dbKind === "mysql" ? "#2563eb" : dbKind === "mariadb" ? "#0d9488" : "#4f46e5"),
-      encoding: item.encoding || (dbKind === "postgres" ? "UTF8" : "utf8mb4"),
+        (dbKind === "mysql"
+          ? "#2563eb"
+          : dbKind === "mariadb"
+          ? "#0d9488"
+          : dbKind === "postgres"
+          ? "#4f46e5"
+          : dbKind === "mssql"
+          ? "#dc2626"
+          : "#0284c7"),
+      encoding:
+        item.encoding ||
+        (dbKind === "postgres" || dbKind === "sqlite" || dbKind === "mssql"
+          ? "UTF8"
+          : "utf8mb4"),
       keepaliveSecs: Number(item.keepaliveSecs) || 60,
       connectTimeoutSecs: Number(item.connectTimeoutSecs) || 10,
       autoConnect: false,

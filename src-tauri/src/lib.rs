@@ -60,6 +60,7 @@ pub fn run() {
             commands::delete_saved_query,
             commands::get_app_config,
             commands::save_app_config,
+            commands::pick_sqlite_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SqlCraft Tauri application");

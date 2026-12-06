@@ -46,7 +46,8 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     <div
       ref={menuRef}
       style={{ left, top }}
-      className="fixed z-50 min-w-[196px] rounded border border-[#cbd5e1] bg-white py-1 shadow-lg text-[11px] text-[#1f2329]"
+      onContextMenu={(e) => e.preventDefault()}
+      className="fixed z-50 min-w-[200px] rounded border border-[#cbd5e1] bg-white py-1 shadow-xl text-[11px] text-[#1f2329]"
     >
       {items.map((item) => {
         if (item.divider) {

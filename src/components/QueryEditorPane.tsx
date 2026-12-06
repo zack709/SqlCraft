@@ -13,6 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { getDemoTableMeta } from "../lib/demo-data";
+import { defaultSchemaName, hasSchemaHierarchy } from "../lib/sql-builder";
 import { extractStatementAtOffset, formatSql } from "../lib/sql-formatter";
 import {
   makeDbKey,
@@ -87,7 +88,7 @@ export function QueryEditorPane({ tab }: QueryEditorPaneProps) {
   const isMac = isMacOS();
   const dbs = profile ? databasesByProfile[profile.id] ?? [] : [];
   const schemas =
-    profile && tab.database && dbKind === "postgres"
+    profile && tab.database && hasSchemaHierarchy(dbKind)
       ? schemasByDb[makeDbKey(profile.id, tab.database)] ?? []
       : [];
 
@@ -224,7 +225,7 @@ export function QueryEditorPane({ tab }: QueryEditorPaneProps) {
             ))}
           </select>
 
-          {dbKind === "postgres" && (
+          {hasSchemaHierarchy(dbKind) && (
             <select
               value={tab.schema ?? ""}
               onChange={(e) =>
@@ -236,7 +237,7 @@ export function QueryEditorPane({ tab }: QueryEditorPaneProps) {
                 isMac ? "rounded-md border-black/15" : "rounded border-[#cbd5e1]"
               }`}
             >
-              <option value="">public</option>
+              <option value="">{defaultSchemaName(dbKind) ?? "public"}</option>
               {schemas.map((s) => (
                 <option key={s.name} value={s.name}>
                   {s.name}

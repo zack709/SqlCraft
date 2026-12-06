@@ -163,7 +163,18 @@ export function DataViewerGrid({ tab }: DataViewerGridProps) {
     };
   }, []);
 
-  const resultCols = tab.result?.columns ?? [];
+  const resultCols = useMemo(() => {
+    if (tab.result?.columns && tab.result.columns.length > 0) {
+      return tab.result.columns;
+    }
+    if (tab.tableColumns && tab.tableColumns.length > 0) {
+      return tab.tableColumns.map((c) => ({
+        name: c.name,
+        dataType: c.columnType || c.dataType,
+      }));
+    }
+    return [];
+  }, [tab.result?.columns, tab.tableColumns]);
   const originalRows = tab.result?.rows ?? [];
   const gridColumnNames = useMemo(
     () => resultCols.map((c) => c.name),

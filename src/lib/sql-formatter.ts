@@ -78,8 +78,17 @@ const SQL_KEYWORDS = new Set([
   "CONSTRAINT",
   "DEFAULT",
   "AUTO_INCREMENT",
+  "AUTOINCREMENT",
+  "IDENTITY",
   "SERIAL",
   "BIGSERIAL",
+  "TOP",
+  "FETCH",
+  "NEXT",
+  "ROWS",
+  "ONLY",
+  "EXEC",
+  "PRAGMA",
   "RETURNING",
   "UNION",
   "ALL",
@@ -118,6 +127,7 @@ export function splitSqlWithSpans(sql: string): StatementSpan[] {
   let inSingle = false;
   let inDouble = false;
   let inBacktick = false;
+  let inBracket = false;
   let inLineComment = false;
   let inBlockComment = false;
   let dollarTag: string | null = null;
@@ -189,6 +199,17 @@ export function splitSqlWithSpans(sql: string): StatementSpan[] {
       i += 1;
       continue;
     }
+    if (inBracket) {
+      if (ch === "]") {
+        if (sql[i + 1] === "]") {
+          i += 2;
+          continue;
+        }
+        inBracket = false;
+      }
+      i += 1;
+      continue;
+    }
 
     if (ch === "-" && sql[i + 1] === "-") {
       inLineComment = true;
@@ -217,6 +238,11 @@ export function splitSqlWithSpans(sql: string): StatementSpan[] {
     }
     if (ch === "`") {
       inBacktick = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      inBracket = true;
       i += 1;
       continue;
     }
@@ -257,7 +283,7 @@ export function extractStatementAtOffset(sql: string, offset: number): string {
 function formatSingleStatement(stmt: string, _kind: DbKind): string {
   // Tokenize preserving strings, quoted identifiers, and comments
   const tokenRegex =
-    /('(?:\\.|''|[^'])*'|"(?:\\.|""|[^"])*"|`(?:``|[^`])*`|--[^\n]*|\/\*[\s\S]*?\*\/|\s+|[(),;.]|[^\s(),;.']+)/g;
+    /('(?:\\.|''|[^'])*'|"(?:\\.|""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|--[^\n]*|\/\*[\s\S]*?\*\/|\s+|[(),;.]|[^\s(),;.']+)/g;
   const rawTokens = stmt.match(tokenRegex) ?? [stmt];
 
   const normalized: string[] = [];
@@ -273,6 +299,7 @@ function formatSingleStatement(stmt: string, _kind: DbKind): string {
       !tok.startsWith("'") &&
       !tok.startsWith('"') &&
       !tok.startsWith("`") &&
+      !tok.startsWith("[") &&
       !tok.startsWith("--") &&
       !tok.startsWith("/*") &&
       SQL_KEYWORDS.has(upper)
@@ -311,7 +338,14 @@ export function buildExplainSql(statement: string, kind: DbKind): string {
   const trimmed = statement.trim().replace(/;+$/, "");
   if (!trimmed) return "";
   if (/^EXPLAIN\b/i.test(trimmed)) return trimmed;
-  return kind === "postgres"
-    ? `EXPLAIN (ANALYZE false, COSTS true) ${trimmed}`
-    : `EXPLAIN ${trimmed}`;
+  if (kind === "postgres") {
+    return `EXPLAIN (ANALYZE false, COSTS true) ${trimmed}`;
+  }
+  if (kind === "sqlite") {
+    return `EXPLAIN QUERY PLAN ${trimmed}`;
+  }
+  if (kind === "mssql") {
+    return `SET SHOWPLAN_TEXT ON\nGO\n${trimmed}\nGO\nSET SHOWPLAN_TEXT OFF`;
+  }
+  return `EXPLAIN ${trimmed}`;
 }

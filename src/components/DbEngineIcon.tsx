@@ -30,6 +30,18 @@ export const DB_ENGINE_META: Record<
     bgColor: "#3B82F6",
     defaultPort: 5432,
   },
+  mssql: {
+    label: "MS SQL Server",
+    shortLabel: "MSSQL",
+    bgColor: "#DC2626",
+    defaultPort: 1433,
+  },
+  sqlite: {
+    label: "SQLite",
+    shortLabel: "SQLite",
+    bgColor: "#0284C7",
+    defaultPort: 0,
+  },
 };
 
 /**
@@ -79,6 +91,23 @@ export function DbEngineIcon({
           /* White elephant head silhouette */
           <path
             d="M12 5.2C9.8 5.2 8.2 6.2 7.2 7.4C5.4 7 4.2 8.3 4.4 10.6C4.6 12.8 6 14.3 7.5 14.2C8.1 15.6 9.3 16.6 10.7 16.9V18.3C10.7 19.2 11.4 19.8 12.3 19.8C13.2 19.8 13.8 19.2 13.8 18.3C13.8 17.7 13.3 17.3 12.7 17.3V15.4C14.7 15.2 16 14.6 16.5 14.2C18 14.3 19.4 12.8 19.6 10.6C19.8 8.3 18.6 7 16.8 7.4C15.8 6.2 14.2 5.2 12 5.2ZM9.8 10.6C9.4 10.6 9.1 10.2 9.1 9.8C9.1 9.4 9.4 9 9.8 9C10.2 9 10.5 9.4 10.5 9.8C10.5 10.2 10.2 10.6 9.8 10.6ZM14.2 10.6C13.8 10.6 13.5 10.2 13.5 9.8C13.5 9.4 13.8 9 14.2 9C14.6 9 14.9 9.4 14.9 9.8C14.9 10.2 14.6 10.6 14.2 10.6Z"
+            fill="#FFFFFF"
+          />
+        )}
+
+        {kind === "mssql" && (
+          /* White SQL Server stacked database cylinder */
+          <g fill="#FFFFFF">
+            <ellipse cx="12" cy="7.2" rx="6.2" ry="2.4" />
+            <path d="M5.8 9.2v2.9c0 1.3 2.8 2.4 6.2 2.4s6.2-1.1 6.2-2.4V9.2c-1.3 1-3.6 1.5-6.2 1.5s-4.9-.5-6.2-1.5Z" />
+            <path d="M5.8 13.8v2.9c0 1.3 2.8 2.4 6.2 2.4s6.2-1.1 6.2-2.4v-2.9c-1.3 1-3.6 1.5-6.2 1.5s-4.9-.5-6.2-1.5Z" />
+          </g>
+        )}
+
+        {kind === "sqlite" && (
+          /* White feather quill silhouette (SQLite motif) */
+          <path
+            d="M18.4 4.8C14.8 5.2 11.4 7.3 9.1 10.5C7.6 12.6 6.8 15 6.4 17.5L5.2 19.2L6.6 19.4L7.9 17.7C10.5 17.3 12.9 16.3 14.8 14.5C17.4 12.1 18.8 8.7 18.4 4.8ZM10.1 14.3L14.8 9.2L15.4 9.8L10.7 14.9L10.1 14.3Z"
             fill="#FFFFFF"
           />
         )}
