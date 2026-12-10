@@ -21,6 +21,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { triggerFileDownload } from "../lib/export-utils";
 import { t } from "../lib/i18n";
 import { tauriApi } from "../lib/tauri-api";
 import { useWorkbenchStore } from "../store/workbenchStore";
@@ -55,7 +56,11 @@ type SubPromptState =
   | { kind: "rename"; name: string }
   | { kind: "saveAs"; name: string; folder: string }
   | { kind: "importYaml"; text: string }
-  | { kind: "exportYaml"; text: string };
+  | {
+      kind: "exportYaml";
+      text: string;
+      status?: { type: "success" | "error"; text: string };
+    };
 
 type ContextMenuState =
   | null
@@ -2243,19 +2248,65 @@ export function ConnectionModal({
                         : "border-[#cbd5e1] bg-[#f8fafc]"
                     }`}
                   />
+                  {subPrompt.status && (
+                    <div
+                      className={`flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] break-all ${
+                        subPrompt.status.type === "success"
+                          ? isDark
+                            ? "border-emerald-800/70 bg-emerald-950/50 text-emerald-300"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : isDark
+                            ? "border-red-800/70 bg-red-950/50 text-red-300"
+                            : "border-red-200 bg-red-50 text-red-700"
+                      }`}
+                    >
+                      {subPrompt.status.type === "success" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>{subPrompt.status.text}</span>
+                    </div>
+                  )}
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        const blob = new Blob([subPrompt.text], {
-                          type: "text/yaml;charset=utf-8",
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = "sqlcraft-sites.yml";
-                        a.click();
-                        URL.revokeObjectURL(url);
+                        const yamlText = subPrompt.text;
+                        void triggerFileDownload(
+                          "sqlcraft-sites.yml",
+                          yamlText,
+                          "text/yaml;charset=utf-8",
+                          "YAML",
+                          ["yml", "yaml"]
+                        )
+                          .then((res) => {
+                            if (!res.saved) return;
+                            const msg = res.path
+                              ? language === "en"
+                                ? `Saved to ${res.path}`
+                                : `已儲存至 ${res.path}`
+                              : language === "en"
+                                ? "Downloaded sqlcraft-sites.yml"
+                                : "已下載 sqlcraft-sites.yml";
+                            setNotice({ type: "info", text: msg });
+                            setSubPrompt((prev) =>
+                              prev && prev.kind === "exportYaml"
+                                ? { ...prev, status: { type: "success", text: msg } }
+                                : prev
+                            );
+                          })
+                          .catch((err) => {
+                            const msg =
+                              language === "en"
+                                ? `Export failed: ${String(err)}`
+                                : `匯出失敗：${String(err)}`;
+                            setSubPrompt((prev) =>
+                              prev && prev.kind === "exportYaml"
+                                ? { ...prev, status: { type: "error", text: msg } }
+                                : prev
+                            );
+                          });
                       }}
                       className={dialogBtnCls}
                     >
@@ -2266,7 +2317,32 @@ export function ConnectionModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => void navigator.clipboard?.writeText(subPrompt.text)}
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(subPrompt.text)
+                          .then(() => {
+                            const msg =
+                              language === "en"
+                                ? "Copied YAML to clipboard"
+                                : "已複製 YAML 至剪貼簿";
+                            setSubPrompt((prev) =>
+                              prev && prev.kind === "exportYaml"
+                                ? { ...prev, status: { type: "success", text: msg } }
+                                : prev
+                            );
+                          })
+                          .catch((err) => {
+                            const msg =
+                              language === "en"
+                                ? `Copy failed: ${String(err)}`
+                                : `複製失敗：${String(err)}`;
+                            setSubPrompt((prev) =>
+                              prev && prev.kind === "exportYaml"
+                                ? { ...prev, status: { type: "error", text: msg } }
+                                : prev
+                            );
+                          });
+                      }}
                       className={dialogBtnCls}
                     >
                       <Copy className="h-3.5 w-3.5" />

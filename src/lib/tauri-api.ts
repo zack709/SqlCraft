@@ -420,4 +420,21 @@ export const tauriApi = {
     }
     return invoke<string | null>("pick_sqlite_file", { mode });
   },
+
+  async saveTextFile(
+    defaultName: string,
+    content: string,
+    filterName?: string,
+    extensions?: string[]
+  ): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      return null;
+    }
+    return invoke<string | null>("save_text_file", {
+      defaultName,
+      content,
+      filterName: filterName ?? null,
+      extensions: extensions ?? null,
+    });
+  },
 };

@@ -5,6 +5,15 @@ All notable changes to **SqlCraft** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-12-10
+
+### Added
+- **macOS Code Signing & Notarization (`.github/workflows/release.yml`)**: Added Apple code signing and notarization configuration (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) to the release workflow for signed macOS Universal builds.
+- **Documentation (`README.md`, `README.zh-TW.md`)**: Documented MS SQL Server and SQLite support.
+
+### Fixed
+- **YAML Site Export & Native File Picker (`commands.rs`, `lib.rs`, `tauri-api.ts`, `export-utils.ts`, `ConnectionModal.tsx`)**: Added a native `save_text_file` Tauri command via `rfd::AsyncFileDialog` so downloading `sqlcraft-sites.yml` (and query exports in Tauri) opens the OS File Picker instead of failing in WKWebView, and added inline/notice completion and error feedback in the YAML export dialog.
+
 ## [0.1.3] - 2026-12-06
 
 ### Added

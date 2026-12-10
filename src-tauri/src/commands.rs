@@ -297,3 +297,34 @@ pub async fn pick_sqlite_file(mode: Option<String>) -> Result<Option<String>, St
 
     Ok(picked.map(|handle| handle.path().to_string_lossy().into_owned()))
 }
+
+#[tauri::command]
+pub async fn save_text_file(
+    default_name: String,
+    content: String,
+    filter_name: Option<String>,
+    extensions: Option<Vec<String>>,
+) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_title("Save File")
+        .set_file_name(&default_name);
+
+    if let (Some(name), Some(exts)) = (filter_name.as_deref(), extensions.as_ref()) {
+        let ext_refs: Vec<&str> = exts.iter().map(|s| s.as_str()).collect();
+        if !ext_refs.is_empty() {
+            dialog = dialog.add_filter(name, &ext_refs);
+        }
+    }
+    dialog = dialog.add_filter("All Files", &["*"]);
+
+    let Some(handle) = dialog.save_file().await else {
+        return Ok(None);
+    };
+
+    let path = handle.path().to_path_buf();
+    tokio::fs::write(&path, content.as_bytes())
+        .await
+        .map_err(|e| format!("Failed to write file: {e}"))?;
+
+    Ok(Some(path.to_string_lossy().into_owned()))
+}

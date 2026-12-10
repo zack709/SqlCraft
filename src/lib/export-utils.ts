@@ -1,5 +1,6 @@
 import type { CellValue, DbKind, QueryResultSet } from "../types/database";
 import { escapeSqlLiteral, formatQualifiedTable, quoteIdentifier } from "./sql-builder";
+import { isTauriRuntime, tauriApi } from "./tauri-api";
 
 export interface CsvExportOptions {
   delimiter: string;
@@ -101,11 +102,30 @@ export function exportToSqlInsert(
     .join("\n");
 }
 
-export function triggerFileDownload(
+export interface FileDownloadResult {
+  saved: boolean;
+  path?: string;
+}
+
+export async function triggerFileDownload(
   filename: string,
   content: string,
-  mimeType: string
-): void {
+  mimeType: string,
+  filterName?: string,
+  extensions?: string[]
+): Promise<FileDownloadResult> {
+  if (isTauriRuntime()) {
+    const ext = filename.includes(".") ? filename.split(".").pop() : undefined;
+    const resolvedExts = extensions ?? (ext ? [ext] : undefined);
+    const savedPath = await tauriApi.saveTextFile(
+      filename,
+      content,
+      filterName,
+      resolvedExts
+    );
+    return savedPath ? { saved: true, path: savedPath } : { saved: false };
+  }
+
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -115,4 +135,5 @@ export function triggerFileDownload(
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+  return { saved: true };
 }
